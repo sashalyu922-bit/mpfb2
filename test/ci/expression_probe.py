@@ -59,10 +59,12 @@ p.check(cam.matrix_world == p.locked, 'Camera moved')
 meta['width_m'] = cam.data.ortho_scale
 meta['camera'] = p.stats['camera']
 
+blink_scale = {name: 1.0 for name in target_names[:2]}
+
 def apply_pose(close):
     if use_units:
         for name, key in keys.items():
-            key.value = close if 'Blink' in name else .075 * close
+            key.value = close * blink_scale.get(name, .075)
     else:
         for side in ('L','R'):
             top,bot = [rig.pose.bones['orbicularis0'+n+'.'+side] for n in ('3','4')]
@@ -89,6 +91,31 @@ full_gap=gaps(full)
 # Calibrate against the actual gap, including the character rest shape key.
 p.check(min(rest_gap)>1.0 and max(full_gap)<min(rest_gap)*.6,'Lid control is not effective')
 gain=min(1.,(sum(rest_gap)-.03)/(sum(rest_gap)-sum(full_gap)))
+# The two lids can have different gaps at rest. Measure both columns of the
+# actual linear response including cross-talk, keeping cheek activation fixed.
+if use_units:
+    target = .015  # mm vertical gap at the two mid-lid markers
+    left, right = target_names[:2]
+    blink_scale.update({left:0., right:0.})
+    zero = gaps(apply_pose(gain))
+    cols = []
+    for channel in (left, right):
+        blink_scale[channel] = 1.
+        cols.append([base - y for base, y in zip(zero, gaps(apply_pose(gain)))])
+        blink_scale[channel] = 0.
+    (a,c),(b,d) = cols
+    det = a*d-b*c
+    p.check(abs(det)>1e-5,'No independent eyelid control')
+    u,v = [z-target for z in zero]
+    blink_scale[left] = (d*u-b*v)/det
+    blink_scale[right] = (a*v-c*u)/det
+    meta['blink_weights'] = {k:round(gain*w,6) for k,w in blink_scale.items()}
+    p.check(all(0. < gain*w <= 1. for w in blink_scale.values()),'Eyelid weight out of range')
+    history = [gaps(apply_pose(gain*i/8.)) for i in range(9)]
+    for prev, current in zip(history, history[1:]):
+        p.check(all(x>y>0 for x,y in zip(prev,current)), 'Mid-lid marker reversal or crossing')
+    p.check(all(abs(y-target)<.003 for y in history[-1]), 'Mid-lid calibration error')
+    meta['lid_sweep_mm'] = [[round(y,4) for y in row] for row in history]
 meta['blink_gain']=round(gain,5)
 meta['raw_gap_mm']=[rest_gap,full_gap]
 print('LID_CALIBRATION',meta['raw_gap_mm'],gain,flush=True)

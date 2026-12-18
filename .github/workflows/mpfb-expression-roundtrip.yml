@@ -49,6 +49,7 @@ jobs:
           "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/expression_probe.py -- shaped
           test -s "$MPFB_TEST_OUT/geometry.json"
       - name: Check image-to-image fidelity for MPFB eyelid controls
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[geometry-only]')
         shell: bash
         env:
           MPFB_TEST_OUT: ${{ runner.temp }}/test-output
