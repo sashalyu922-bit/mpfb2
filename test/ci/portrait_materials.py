@@ -116,20 +116,21 @@ if detail:
         nose=g(a,.28)*g(z+.47,.33)*unit((-y-.29)*5)
         dx-=.093*x*nose
         dy-=.034*g(z+.25,.31)*g(a,.135)
-        dz-=.041*nose
+        dz-=.054*nose
         # Relax the eye opening. Preserve the joint helper volumes.
         lid=g(a-.5,.202)*g(z-.073,.104)
         dx-=.056*(a-.5)*g(a-.5,.3)*g(z,.19)
-        dz-=.030*lid
-        dz+=.006*g(a-.5,.19)*g(z+.080,.067)
+        dz-=.03*lid+.0035*side*lid
+        dz+=.010*g(a-.5,.19)*g(z+.080,.067)+.0065*g(a-.685,.15)*g(z,.14)
         dy-=.007*lid
         # A very small asymmetry across the brow and cheek.
         dz+=side*.006*g(z-.27,.12)*g(a-.52,.32)
-        dz+=.031*g(a-.36,.133)*g(z+1.08,.157)
+        dz+=.040*g(a-.36,.134)*g(z+1.08,.144)
+        dz+=side*.0065*g(a-.29,.14)*g(z+1.08,.17)
         if i in loopmap:
             r,k=loopmap[i]
             lower=12<k<26
-            delta=(.001,.005,.009,.013,.013,.008)[r]
+            delta=(.00,.004,.010,.014,.018,.012)[r]
             dz+=delta*(1 if lower else -.34)*unit((.424-a)*10)
             dx-=.024*x
             dy-=.011*g(x,.31)
@@ -225,14 +226,14 @@ def strands(name,m,arr,rad,res=1):
 scene=bpy.context.scene
 scene.render.engine='CYCLES'
 scene.cycles.device='CPU'
-scene.view_settings.exposure=-1.44
+scene.view_settings.exposure=-2.015
 scene.cycles.samples=36
 scene.cycles.use_denoising=True
 scene.cycles.seed=114
 scene.cycles.max_bounces=5
 scene.cycles.diffuse_bounces=2
 scene.cycles.use_adaptive_sampling=True
-scene.cycles.adaptive_threshold=.022
+scene.cycles.adaptive_threshold=.019
 scene.render.resolution_x=1920
 scene.render.resolution_y=1080
 scene.render.resolution_percentage=100
@@ -269,17 +270,17 @@ def area(name,pos,r,power,rgb,focus=(0,0,-.35)):
     aim(l,at(*focus))
 area('Clerestory',(3.1,-5,4.1),5.6,2.33,(.88,.91,1))
 area('West bounce',(-3.9,-4.05,1.8),3.8,.73,(1,.684,.543))
-area('Low amber',(-2.56,-2.5,-2.82),1.86,1.45,(1,.434,.142),(-.6,0,-.85))
+area('Low amber',(-2.7,-2.46,-2.92),1.82,1.54,(1,.453,.132),(-.6,0,-.85))
 area('Veil rim',(4.5,1.6,2.25),2.25,2.86,(.73,.79,1))
 area('Eye glint',(-1.15,-5,1.5),.31,.28,(1,.91,.82))
-area('Diffused return',(1.25,-5.84,.074),4.5,1.62,(1,.836,.732),(0,-.3,-.3))
+area('Diffused return',(1.36,-5.85,.27),4.7,1.38,(1,.829,.744),(0,-.3,-.3))
 # Soft-focus wall painted analytically at infinity in scene coordinates.
 wall=bpy.data.materials.new('Apse')
 wall.use_nodes=True
 nt=wall.node_tree
 nt.nodes.clear()
 em=addnode(wall,'Emission')
-em.inputs['Strength'].default_value=2.03
+em.inputs['Strength'].default_value=2.48
 link(wall,colorattr(wall),em.inputs[0])
 link(wall,em.outputs[0],addnode(wall,'OutputMaterial').inputs[0])
 wallcol=[]
@@ -351,7 +352,7 @@ def surface_shader(m,src,amount=1.0,cloth=False):
         return n.outputs[0]
     grain=noise(1650,2.5)
     n=noise(185,3)
-    c=blend(src,n,'OVERLAY',.22*amount)
+    c=blend(src,n,'OVERLAY',(.20 if cloth else .285)*amount)
     height=grain
     if cloth:
         waves=[]
@@ -360,11 +361,11 @@ def surface_shader(m,src,amount=1.0,cloth=False):
             w.wave_type='BANDS'
             w.bands_direction=axis
             link(m,tc,w.inputs['Vector'])
-            w.inputs['Scale'].default_value=388 if axis=='X' else 316
-            w.inputs['Distortion'].default_value=8.8
+            w.inputs['Scale'].default_value=352 if axis=='X' else 300
+            w.inputs['Distortion'].default_value=5.6
             w.inputs['Detail Scale'].default_value=243
             waves.append(w.outputs[0])
-        height=blend(blend(*waves,'MULTIPLY',.76),grain,'MIX',.57)
+        height=blend(blend(*waves,'MULTIPLY',.88),grain,'MIX',.46)
         bs.inputs['Sheen Weight'].default_value=.39
         bs.inputs['Sheen Roughness'].default_value=.65
     else:
@@ -380,7 +381,7 @@ def surface_shader(m,src,amount=1.0,cloth=False):
         c=blend(c,r.outputs[0],'MULTIPLY',.54)
     link(m,blend(c,height,'OVERLAY',.238*amount),bs.inputs['Base Color'])
     bump=addnode(m,'Bump')
-    bump.inputs['Strength'].default_value=.44 if cloth else .22
+    bump.inputs['Strength'].default_value=.47 if cloth else .25
     bump.inputs['Distance'].default_value=.00023 if cloth else .000082
     link(m,height,bump.inputs['Height'])
     link(m,bump.outputs['Normal'],bs.inputs['Normal'])
@@ -388,24 +389,24 @@ def surface_shader(m,src,amount=1.0,cloth=False):
 def skin():
     m=material('Complexion',(.38,.16,.09),.476)
     bs=shader(m)
-    bs.inputs['Subsurface Weight'].default_value=.22
+    bs.inputs['Subsurface Weight'].default_value=.26
     bs.inputs['Subsurface Scale'].default_value=.00125
     bs.inputs['Subsurface Radius'].default_value=(1.,.41,.21)
-    bs.inputs['Specular IOR Level'].default_value=.32
+    bs.inputs['Specular IOR Level'].default_value=.36
     liprings=[[455,454,450,456,409,5354,410,411,408,407,3737,402,403,3702,404,405,406,480,486,492,7241,7235,7166,7165,7164,10370,7163,7162,10405,7167,7168,7171,7170,11956,7169,7215,7210,7214],[466,463,460,457,451,5351,447,413,412,424,3736,422,423,3703,441,440,478,484,490,496,7245,7239,7233,7200,7201,10371,7183,7182,10404,7184,7172,7173,7207,11953,7211,7216,7219,7222],[467,464,461,458,452,5352,448,415,414,427,3735,425,426,3704,442,439,477,483,489,495,7244,7238,7232,7199,7202,10372,7186,7185,10403,7187,7174,7175,7208,11954,7212,7217,7220,7223],[509,508,507,506,505,5361,504,497,498,499,3734,500,501,3705,503,502,510,511,512,513,7260,7259,7258,7251,7252,10373,7250,7249,10402,7248,7247,7246,7253,11963,7254,7255,7256,7257],[468,465,462,459,453,5353,449,417,416,430,3733,428,429,3706,443,438,476,482,488,494,7243,7237,7231,7198,7203,10374,7189,7188,10401,7190,7176,7177,7209,11955,7213,7218,7221,7224],[474,473,472,471,470,5362,469,419,418,433,3732,431,432,3707,444,437,475,481,487,493,7242,7236,7230,7197,7204,10375,7192,7191,10400,7193,7178,7179,7225,11964,7226,7227,7228,7229]]
-    lipstick={i:w for ring,w in zip(liprings,(.30,.87,.97,1,.93,.82)) for i in ring}
+    lipstick={i:w for ring,w in zip(liprings,(.24,.90,.99,1,.89,.86)) for i in ring}
     colors=[]
     for i,p in enumerate(raw):
         x,y,z=rel(p)
         a=abs(x)
-        c=(.353,.157,.101)
+        c=(.351,.151,.098)
         c=mix(c,(.418,.131,.078),.50*g(a-.655,.34)*g(z+.42,.294))
         c=mix(c,(.323,.099,.052),.47*g(a,.21)*g(z+.66,.139))
-        c=mix(c,(.173,.064,.049),.77*g(a-.5,.303)*g(z-.031,.186))
+        c=mix(c,(.222,.066,.051),.78*g(a-.5,.303)*g(z-.031,.186))
         c=mix(c,(.217,.083,.062),.58*g(a-.45,.31)*g(z+.156,.094))
         c=mix(c,(.066,.022,.017),.83*g(a-.513,.36)*g(z-(.165+.094*g(a-.71,.348)),.052))
-        c=mix(c,(.253,.062,.053),lipstick.get(i,0))
-        if i in liprings[-1]:c=scale(c,.66)
+        c=mix(c,(.265,.071,.067),lipstick.get(i,0))
+        if i in liprings[-1]:c=scale(c,.76)
         colors.append(c)
     colordata(person,colors)
     surface_shader(m,colorattr(m))
@@ -427,7 +428,7 @@ def textured_eyes():
     for k,power in enumerate((2.9,.91)):
         m=material('Window reflection',(.78,.79,.83),.1)
         bs=shader(m)
-        bs.inputs['Emission Color'].default_value=(.84,.911,1.,1.)
+        bs.inputs['Emission Color'].default_value=(.86,.937,1.,1.)
         bs.inputs['Emission Strength'].default_value=power
         glints.append(m)
     radii=[]
@@ -443,11 +444,11 @@ def textured_eyes():
             a=2*pi*u
             q=.0001+(pi-.0002)*(v*.44+.56*v*v)
             rx=sin(q)*r
-            t=rx/.093
-            c=mix((.37,.291,.263),(.239,.13,.103),unit((t-1.12)*.84))
+            t=rx/.096
+            c=mix((.344,.264,.236),(.236,.134,.107),unit((t-1.12)*.84))
             if q<pi*.5 and t<1.04:
                 spokes=.55+.14*sin(162*a+2.4*sin(9*t+19*a))+.15*cos(87*a+4*sin(3*t+21*a))+.09*sin(246*a+18*t)+rng.uniform(-.11,.11)
-                c=mix((.025,.010,.005),(.154,.083,.024),spokes)
+                c=mix((.025,.010,.005),(.134,.078,.025),spokes)
                 c=mix(c,(.221,.106,.026),.34*g(t-.555,.113))
                 c=mix(c,(.022,.007,.004),unit((t-.77)*5.1))
                 c=mix(c,(.003,.0015,.0013),unit((.47-t)*27.))
@@ -455,7 +456,7 @@ def textured_eyes():
             return C+Vector((rx*cos(a),-r*cos(q)-.008*g(t,.83),rx*sin(a)))*D
         globe_ob=grid('Corneal cap',272,196,globe,iris,True,True)
         colordata(globe_ob,cols)
-        for j,(x,z,sz) in enumerate([(.015,.020,.0074),(.031,.018,.0039)]):
+        for j,(x,z,sz) in enumerate([(.015,.020,.0065),(.029,.018,.0033)]):
             y=-sqrt(r*r-x*x-z*z)-.008*g(math.hypot(x,z)/.093,.83)
             highlight=ball('Window reflection',C+D*Vector((x,y-.0009,z)),(sz,sz*.32,sz*1.2),glints[j],18)
             highlight.visible_shadow=False
@@ -474,10 +475,10 @@ def grooming():
         brows=[[],[],[]]
         for i in range(617):
             t=rng.random()
-            a=.153+.733*t
-            z=.174+.092*sin(t*2.51)+.019*t + (.009 if sign>0 else -.004)
+            a=.153+.733*t+rng.uniform(-.019,.019)
+            z=.165+.089*sin(t*2.51)+.019*t + (.009 if sign>0 else -.004)
             w=.072*(1-.75*t**2)
-            z+=rng.gauss(0,.359)*w
+            z+=rng.gauss(0,.37)*w
             x=sign*a
             root=depth(x,z)
             length=rng.uniform(.057,.141)*(.7+.4*sin(t*pi))
@@ -490,7 +491,7 @@ def grooming():
                 y=depth(X,Z,root)-.0028-.0055*sin(pi*u)
                 line.append((at(X,y,Z),[.8,1,.66,.045][j]*rng.uniform(.71,1.16)))
             brows[rng.choices([0,1,2],[.58,.26,.16])[0]].append(line)
-        for mat,arr in zip([umber,deep,sable],brows):strands('Brow fibres',mat,arr,.00149)
+        for mat,arr in zip([umber,deep,sable],brows):strands('Brow fibres',mat,arr,.0014)
         for high,loop in [(True,U),(False,L)]:
             centers=[mark(i) for i in loop]
             lengths=[0.]
@@ -508,7 +509,7 @@ def grooming():
             for i in range(count):
                 t=.104+.847*(i+rng.random())/count
                 p=sample(t)
-                size=(.020+.053*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
+                size=(.020+.059*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
                 sweep=sign*((t-.34)*.81+rng.uniform(-.17,.16))
                 arr.append([(at(p.x+sweep*size*u,p.y-.003-size*(.75*u+.19*sin(pi*u)),
                         p.z+(1 if high else -1)*size*(.12*u+.60*u*u)),r)
@@ -517,19 +518,19 @@ def grooming():
 
 def cloth():
     ivory=material('Unbleached linen',(.69,.54,.368),.77)
-    surface_shader(ivory,(.365,.302,.241),1.41,True)
+    surface_shader(ivory,(.313,.257,.202),1.88,True)
     band=material('Linen binding',(.70,.53,.362),.73)
-    surface_shader(band,(.369,.317,.252),1.53,True)
+    surface_shader(band,(.304,.246,.190),1.94,True)
     selvedge=material('Selvedge',(.493,.336,.212),.82)
     chin=-min(mark(i).z for i in (991,5171,5211))
     chin=min(1.93,max(1.55,chin))
     # A fitted oval lining flares into a pleated panel on each shoulder.
     def opening(a):
         co=cos(a)
-        x=.951*sin(a)*(1+.115*co)
+        x=.949*sin(a)*(1+.157*co)+.006*sin(a*5+.36)
         z=.87-(.87+chin-.071)*(.5-.5*co)
         y=depth(x,z,-.205)
-        return Vector((x,min(-.106,y)-.036,z))
+        return Vector((x,min(-.089,y)-.028,z))
     n=280
     profile=[opening(i*2*pi/n) for i in range(n)]
     for rep in range(4):
@@ -545,8 +546,9 @@ def cloth():
         folds=.067*sin(18*theta+1.4*v)+.038*sin(39*theta+2.5*v)+.021*cos(61*theta-3*v)
         p.y+=folds*(.14+.40*v)-.155*sin(pi*v)-.054*g(v-.048,.038)-.025*g(v-.111,.029)
         p.y-=.47*unit((a-.71)*4)*sin(pi*v)+.11*unit((a-.7)*4)*v
-        p.y+=.041*sin(7*p.z+.81*p.x+sign)*sin(pi*v)+.022*cos(17*theta+6*v)*sin(pi*v)
-        p.x+=.032*sin(13*theta+3*v)*v
+        p.y+=.036*sin(6*p.z+1.58*p.x+sign)*sin(pi*v)+.017*cos(19*theta+6*v)*sin(pi*v)
+        p.y+=.019*sin(12*p.x+8*p.z+.8*sign)*sin(pi*v)+.009*sin(22*p.x-17*p.z)*sin(pi*v)
+        p.x+=.041*sin(13*theta+3*v)*v+.013*cos(31*theta+v)*v
         return M+D*p
     veil=grid('Pleated wimple',n,66,panel,ivory,True,True)
     sm=veil.modifiers.new('Linen smoothing','SUBSURF')
@@ -559,9 +561,9 @@ def cloth():
         strands('Seam',selvedge if v<.02 else band,[arr],.0033)
     def coif(u,v):
         a=(u-.5)*pi*1.11
-        x=1.53*sin(a)
-        z=.594-.442*(abs(x)/1.48)**2.15+.013*sin(4*a)+v*(.688+.17*abs(sin(a)))-.18*unit((abs(a)-.89)*2.05)*(1-v)
-        y=.186-.878*cos(a)-.059*sin(v*pi)-.032*sin(15*a+v)*sin(v*pi)+.237*unit((abs(a)-.745)*2.2)
+        x=1.571*sin(a)
+        z=.594-.442*(abs(x)/1.48)**2.15+.013*sin(4*a)+v*(.688+.135*abs(sin(a)))-.268*unit((abs(a)-.81)*1.95)*(1-v)
+        y=.186-.878*cos(a)-.059*sin(v*pi)-.032*sin(15*a+v)*sin(v*pi)+.126*unit((abs(a)-.87)*1.85)-.014*sin(9*a+5*v)
         return at(x,y,z)
     co=grid('Brow band',160,34,coif,band)
     solid=co.modifiers.new('Fabric thickness','SOLIDIFY')
@@ -573,8 +575,8 @@ def cloth():
     stats['chin_d']=round(chin,4)
 
 def diadem():
-    gold=material('Gilt bronze',(.409,.227,.078),.41,.9)
-    light=material('Bright gold',(.605,.361,.141),.327,.92)
+    gold=material('Gilt bronze',(.349,.212,.071),.43,.9)
+    light=material('Bright gold',(.571,.36,.134),.34,.92)
     dark=material('Recessed patina',(.23,.087,.024),.42,.74)
     pearl=material('Pearl',(.55,.494,.391),.28,.23)
     garnet=material('Garnet',(.091,.006,.011),.279,.34)
@@ -605,6 +607,6 @@ if detail:
     grooming()
     cloth()
     diadem()
-    render('mpfb-dressed',64)
+    render('mpfb-dressed',72)
 (out/(variant+'.json')).write_text(json.dumps(stats,sort_keys=True,indent=2)+'\n')
 print('PROFILE_TEST_OK',json.dumps(stats,sort_keys=True),flush=True)
