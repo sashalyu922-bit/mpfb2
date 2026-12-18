@@ -566,7 +566,9 @@ def cloth(fit=False):
                 front=depth(p.x,p.z,2.)
                 if front<1.1:
                     p.y-=max(0.,p.y-front+.017)*unit((.4-v)/.18)
-            p.y+=.72*v*v*unit((.80-a)*6)
+            p.y+=.96*v*v*unit((.80-a)*6)
+            p.y-=.115*g(v-.53,.215)*g(a-.564,.158)
+            p.x+=.018*sin(12*theta+3*v)*sin(v*pi)
         return M+D*p
     veil=grid('Pleated wimple',n,66,panel,ivory,True,True)
     sm=veil.modifiers.new('Linen smoothing','SUBSURF')
@@ -608,7 +610,7 @@ def cloth(fit=False):
         def hood(u,v):
             theta=(u-.5)*4.16
             z=-3.4+5.62*v
-            spread=.37*max(-z-.04,0)**1.462
+            spread=.277*max(-z-.04,0)**1.48
             roll=.60*unit((z-1.15)/1.18)**2
             fold=(.056*cos(theta*15+z*.42)+.028*sin(26*theta-z*.77)+.013*sin(45*theta+z))*unit(1.-z*.67)
             r=radius+spread+fold-roll
@@ -616,7 +618,7 @@ def cloth(fit=False):
             y=centre+(far-centre+.20*spread+fold-roll)*cos(theta)
             # Bury the front edges of the hood just inside the coif.
             x*=1.-.16*unit((abs(theta)-1.63)/.45)
-            y+=.1*unit((abs(theta)-1.68)/.4)
+            y+=.29*unit((abs(theta)-1.68)/.4)
             return at(x,y,z)
         back=grid('Rear mantle',170,96,hood,ivory,False,True)
         back.modifiers.new('Bias cut','SUBSURF').render_levels=1
@@ -634,18 +636,25 @@ def diadem(fit=False):
     garnet=material('Garnet',(.091,.006,.011),.279,.34)
     shader(garnet).inputs['Coat Weight'].default_value=.65
     def ring(a,d,z):
-        fraction=(1.-cos(a))*.5
-        lift=fraction*fraction if fit else 0.
-        return at((1.514+d+.09*lift)*sin(a),.219-(1.064+d)*cos(a)+2.10*lift,1.088+z-.287*(1-cos(a))+.36*lift)
+        if fit:
+            # Continuous elliptical band. The squared shoulders clear the rear mantle.
+            lift=.25*(1.-cos(a))**2
+            return at((1.695+d)*sin(a),1.161-(2.126+d)*cos(a)*(1+.34*sin(a)**2),
+                      1.076+z-.243*(1-cos(a))+.328*lift)
+        return at((1.514+d)*sin(a),.219-(1.064+d)*cos(a),1.088+z-.287*(1-cos(a)))
     grid('Chased band',240,12,lambda u,v:ring(2*pi*u,.025*sin(v*pi),.35*v),gold,True)
     for z,r,metal in [(.004,.028,light),(.052,.013,dark),(.081,.009,light),(.32,.017,light),(.347,.026,gold)]:
         strands('Fillet',metal,[[(ring(i*pi/120,.024,z),1) for i in range(241)]],r,2)
+    if fit:
+        seat=grid('Velvet underband',240,6,lambda u,v:ring(2*pi*u,-.032,v*.31+.018),dark,True)
+        seat.modifiers.new('Band core','SOLIDIFY').thickness=.0048
     for i in range(-57,58):
         ball('Granulation',ring(i*.027,.038,.06),(.017,.018,.017),light,12)
-    for i in range(-16,17):
+    for i in (range(-26,27) if fit else range(-16,17)):
         a=.095*i
         gem=garnet if i%5==0 else pearl
         r=.074 if i%5==0 else (.056 if i%2==0 else .045)
+        if fit: r*=1.056
         pos=ring(a,.06,.19+.021*cos(i*pi))
         mount=ball('Bezel',pos,(r*1.39,.047,r*1.42),light,32)
         mount.rotation_euler.z=a

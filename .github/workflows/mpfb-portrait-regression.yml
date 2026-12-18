@@ -16,9 +16,10 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - {variant: surface, width: 1120, samples: 30}
-          - {variant: oblique, width: 960, samples: 24}
-          - {variant: profile, width: 960, samples: 24}
+          - {variant: fit, width: 1920, samples: 72}
+          - {variant: surface, width: 1920, samples: 72}
+          - {variant: profile, width: 1440, samples: 42}
+          - {variant: oblique, width: 1440, samples: 42}
     if: github.repository == 'sashalyu922-bit/mpfb2' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 25

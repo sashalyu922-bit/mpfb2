@@ -149,7 +149,7 @@ def advanced():
     for i,pos in enumerate(p.raw):
         x,y,z=rel(pos)
         a=abs(x)
-        tone=(.406,.195,.137)
+        tone=(.417,.192,.125)
         # Separate underlying tissue colour from surface oil and fine lip grooves.
         cheek=g(a-.624,.36)*g(z+.49,.363)
         tone=mix(tone,(.54,.173,.124),.52*cheek)
@@ -160,8 +160,8 @@ def advanced():
         tone=mix(tone,(.256,.093,.079),.62*g(a-.46,.29)*g(z+.138,.085))
         tone=mix(tone,(.050,.016,.012),.74*g(a-.507,.327)*g(z-(.113+.11*g(a-.676,.333)),.060))
         lip=unit((.092-person.data.color_attributes['Pigment'].data[i].color[1])/.024)*unit((.52-a)/.135)*g(z+1.1,.28)
-        lip=max(lip,g(z+1.099,.088)*unit((.396-a)/.093))
-        tone=mix(tone,(.293,.083,.080),lip)
+        lip=max(lip,g(z+1.099,.106)*unit((.396-a)/.093))
+        tone=mix(tone,(.276,.064,.067),lip)
         tone=mix(tone,(.214,.059,.046),.50*g(z+1.087,.029)*unit((.372-a)/.051))
         tone=mix(tone,(.501,.236,.155),.23*g(x+.575,.44)*g(z+.89,.51))
         gloss=.504-.120*nose-.031*cheek-.09*lip-.042*orbit
@@ -193,6 +193,10 @@ def advanced():
     link(m,c,bs.inputs['Base Color'])
     h=blend(m,blend(m,pore,grain,'MIX',.24),striae,'MIX',zones.outputs[0])
     bump(m,bs,h,.000101,.344)
+    # A warm subsurface approximation in shadowed vermilion only.
+    lift=blend(m,(0.,0.,0.),(.19,.042,.032),'MIX',zones.outputs[0])
+    link(m,lift,bs.inputs['Emission Color'])
+    bs.inputs['Emission Strength'].default_value=.49
     # Lip recess, lash roots and tear meniscus reflect more than flat black.
     for name,rgb,rough in [('Cavity',(.138,.029,.018),.71),('Root',(.021,.007,.004),.64),
                          ('Dark umber',(.035,.013,.007),.69),('Sable',(.071,.027,.012),.57),
@@ -210,7 +214,7 @@ def advanced():
             bs.inputs['Coat Roughness'].default_value=.064
     iris=bpy.data.materials['Iris and limbus']
     bs=shader(iris)
-    bs.inputs['Coat Weight'].default_value=.834
+    bs.inputs['Coat Weight'].default_value=.613
     bs.inputs['Coat Roughness'].default_value=.082
     bs.inputs['Roughness'].default_value=.52
     bs.inputs['Specular IOR Level'].default_value=.24
@@ -228,16 +232,43 @@ def advanced():
             z=(vert.co.z-zmid)/D
             a=p.atan2(z,x)
             r=sqrt(x*x+z*z)/.0965
-            c=mix((.503,.392,.335),(.266,.128,.091),unit((r-1.08)*.85))
+            c=mix((.454,.357,.330),(.266,.128,.091),unit((r-1.08)*.85))
             if vert.co.y<ymid:
                 fibre=.467+.119*sin(118*a+5*sin(13*a+4*r))+.12*cos(77*a+5*r)+.083*sin(180*a+14*r)
-                stroma=mix((.042,.012,.006),(.184,.093,.032),fibre)
-                stroma=mix(stroma,(.251,.117,.026),(.159+.095*sin(88*a+15*r))*g(r-.589,.118))
+                stroma=mix((.052,.018,.007),(.203,.106,.047),fibre)
+                stroma=mix(stroma,(.295,.160,.056),(.159+.095*sin(88*a+15*r))*g(r-.589,.118))
                 stroma=mix(stroma,(.021,.009,.006),unit((r-.82)*7.75))
-                stroma=mix(stroma,(.004,.0014,.001),unit((.445-r)*29.))
+                stroma=mix(stroma,(.004,.0014,.001),unit((.483-r)*24.))
                 c=mix(stroma,c,unit((r-.95)*9.6))
-            pigments.append(scale(c,1.-.41*unit((z+.022)/.106)))
+            pigments.append(scale(c,1.-.516*unit((z+.032)/.116)))
         recolor(ob,pigments)
+    # Split wool breaks up a uniform repeating grid without touching geometry.
+    for name in ('Unbleached linen','Linen binding'):
+        mat=bpy.data.materials[name]
+        bs=shader(mat)
+        uv=addnode(mat,'TexCoord').outputs['Object']
+        fuzz=noise(mat,uv,1290,2,.18)
+        tint=noise(mat,uv,77,4,.28)
+        micro=noise(mat,uv,360,3,.26)
+        bs.inputs['Sheen Weight'].default_value=.55
+        bs.inputs['Sheen Roughness'].default_value=.745
+        bs.inputs['Subsurface Weight'].default_value=.081
+        bs.inputs['Subsurface Scale'].default_value=.0013
+        threads=[]
+        for axis,hz in [('Z',171),('X',142)]:
+            weave=addnode(mat,'TexWave')
+            weave.wave_type='BANDS'
+            weave.bands_direction=axis
+            weave.inputs['Scale'].default_value=hz
+            weave.inputs['Distortion'].default_value=11.
+            weave.inputs['Detail Scale'].default_value=181.
+            link(mat,uv,weave.inputs['Vector'])
+            threads.append(weave.outputs[0])
+        yarn=blend(mat,threads[0],threads[1],'MULTIPLY',.72)
+        weave=blend(mat,blend(mat,micro,fuzz,'MIX',.55),yarn,'MIX',.236)
+        flax=blend(mat,(.355,.297,.225),tint,'OVERLAY',.19)
+        link(mat,blend(mat,flax,weave,'OVERLAY',.65),bs.inputs['Base Color'])
+        bump(mat,bs,weave,.00025,.407)
     p.stats['zones']=len(mask)
 
 p.skin()
