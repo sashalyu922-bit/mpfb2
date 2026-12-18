@@ -588,11 +588,45 @@ def cloth(fit=False):
     solid.thickness=.00133
     for t in [0,.046]:
         strands('Woven edge',band if t==0 else selvedge,[[(coif(i/180,t)+Vector((0,-.00035,0)),1) for i in range(181)]],.008 if not t else .002)
+    if fit:
+        # Roll the cut edge into the head. In a side view the frontal shell
+        # alone would leave a slit of visible air at the opposite cheek.
+        def lining(u,v):
+            pos=rel(panel(u,0))
+            pos.x*=1.-.034*v
+            pos.y+=.36*v+.015*sin(v*pi)
+            pos.z+=.015*v*sin(u*pi*2)
+            return at(*pos)
+        inner=grid('Turned linen edge',n,10,lining,ivory,True,True)
+        inner.modifiers.new('Edge padding','SOLIDIFY').thickness=.00061
+        # Rear mantle is continuous across the occiput, and spreads over
+        # the back of the shoulders. Fit for the actual head dimensions.
+        skull=[rel(v) for v in raw[:13380] if v.z>M.z-D*1.25]
+        radius=max(1.37,max(abs(a.x) for a in skull)+.068)
+        far=max(3.05,max(a.y for a in skull)+.18)
+        centre=.93
+        def hood(u,v):
+            theta=(u-.5)*4.16
+            z=-3.4+5.62*v
+            spread=.37*max(-z-.04,0)**1.462
+            roll=.60*unit((z-1.15)/1.18)**2
+            fold=(.056*cos(theta*15+z*.42)+.028*sin(26*theta-z*.77)+.013*sin(45*theta+z))*unit(1.-z*.67)
+            r=radius+spread+fold-roll
+            x=r*sin(theta)
+            y=centre+(far-centre+.20*spread+fold-roll)*cos(theta)
+            # Bury the front edges of the hood just inside the coif.
+            x*=1.-.16*unit((abs(theta)-1.63)/.45)
+            y+=.1*unit((abs(theta)-1.68)/.4)
+            return at(x,y,z)
+        back=grid('Rear mantle',170,96,hood,ivory,False,True)
+        back.modifiers.new('Bias cut','SUBSURF').render_levels=1
+        back.modifiers.new('Hood thickness','SOLIDIFY').thickness=.0011
+        stats['hood']=[round(radius,3),round(far,3)]
     # An opaque fabric inset extends behind the exposed seams.
     ball('Fold under chin',at(0,.54,-2.5),(1.77,.45,.71),ivory,64)
     stats['chin_d']=round(chin,4)
 
-def diadem():
+def diadem(fit=False):
     gold=material('Gilt bronze',(.349,.212,.071),.43,.9)
     light=material('Bright gold',(.571,.36,.134),.34,.92)
     dark=material('Recessed patina',(.23,.087,.024),.42,.74)
@@ -600,7 +634,9 @@ def diadem():
     garnet=material('Garnet',(.091,.006,.011),.279,.34)
     shader(garnet).inputs['Coat Weight'].default_value=.65
     def ring(a,d,z):
-        return at((1.514+d)*sin(a),.219-(1.064+d)*cos(a),1.088+z-.287*(1-cos(a)))
+        fraction=(1.-cos(a))*.5
+        lift=fraction*fraction if fit else 0.
+        return at((1.514+d+.09*lift)*sin(a),.219-(1.064+d)*cos(a)+2.10*lift,1.088+z-.287*(1-cos(a))+.36*lift)
     grid('Chased band',240,12,lambda u,v:ring(2*pi*u,.025*sin(v*pi),.35*v),gold,True)
     for z,r,metal in [(.004,.028,light),(.052,.013,dark),(.081,.009,light),(.32,.017,light),(.347,.026,gold)]:
         strands('Fillet',metal,[[(ring(i*pi/120,.024,z),1) for i in range(241)]],r,2)

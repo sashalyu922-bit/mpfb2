@@ -92,13 +92,159 @@ p.stats['eyes']=[[round(a,5) for a in rel(v)] for v in p.eyes]
 p.stats['lights']={o.name:[*list(o.location),o.data.energy,o.data.size,*list(o.data.color)] for o in scene.objects if o.type=='LIGHT'}
 p.stats['lighting']=hashlib.sha256(json.dumps(p.stats['lights'],sort_keys=True).encode()).hexdigest()
 print('FIT_RESULT',case,p.stats.get('change_mm'),p.stats['geometry'],p.stats['lighting'],flush=True)
-def advanced():pass
+def recolor(obj,colors):
+    layer=obj.data.color_attributes['Pigment']
+    check(len(layer.data)==len(colors),'Point pigment does not cover mesh')
+    layer.data.foreach_set('color',[v for rgb in colors for v in (*rgb,1.)])
+    obj.data.update()
+
+def freckles(m,base,coords,frequency,radius,low,opacity):
+    f=addnode(m,'TexVoronoi')
+    f.inputs['Scale'].default_value=frequency
+    link(m,coords,f.inputs['Vector'])
+    r=addnode(m,'ValToRGB')
+    r.color_ramp.elements[0].color=(*low,1.)
+    r.color_ramp.elements[0].position=.012
+    r.color_ramp.elements[1].position=radius
+    link(m,f.outputs['Distance'],r.inputs['Fac'])
+    return blend(m,base,r.outputs['Color'],'MULTIPLY',opacity)
+
+def noise(m,v,hz,octaves=3,distort=0.):
+    n=addnode(m,'TexNoise')
+    n.inputs['Scale'].default_value=hz
+    n.inputs['Detail'].default_value=octaves
+    n.inputs['Roughness'].default_value=.624
+    n.inputs['Distortion'].default_value=distort
+    link(m,v,n.inputs['Vector'])
+    return n.outputs['Fac']
+
+def blend(m,u,v,mode='MIX',factor=1.):
+    n=addnode(m,'MixRGB')
+    n.blend_type=mode
+    for i,value in enumerate((factor,u,v)):
+        if isinstance(value,(int,float)): n.inputs[i].default_value=value
+        elif isinstance(value,tuple): n.inputs[i].default_value=(*value,1.)
+        else: link(m,value,n.inputs[i])
+    return n.outputs[0]
+
+def bump(m,bs,h,dist,gain):
+    b=addnode(m,'Bump')
+    b.inputs['Distance'].default_value=dist
+    b.inputs['Strength'].default_value=gain
+    link(m,h,b.inputs['Height'])
+    link(m,b.outputs['Normal'],bs.inputs['Normal'])
+
+def advanced():
+    # Reuse the face and the iris surfaces, changing reflectance only.
+    # Vertex masks follow topology, including through the subsurf modifier.
+    m=material('Complexion - capillaries and pores',(.41,.19,.134),.485)
+    bs=shader(m)
+    bs.inputs['Subsurface Weight'].default_value=.355
+    bs.inputs['Subsurface Radius'].default_value=(1.,.45,.253)
+    bs.inputs['Subsurface Scale'].default_value=.00168
+    bs.inputs['Specular IOR Level'].default_value=.416
+    bs.inputs['Coat Weight'].default_value=.075
+    bs.inputs['Coat Roughness'].default_value=.298
+    cols,mask=[],[]
+    for i,pos in enumerate(p.raw):
+        x,y,z=rel(pos)
+        a=abs(x)
+        tone=(.406,.195,.137)
+        # Separate underlying tissue colour from surface oil and fine lip grooves.
+        cheek=g(a-.624,.36)*g(z+.49,.363)
+        tone=mix(tone,(.54,.173,.124),.52*cheek)
+        nose=g(a,.176)*g(z+.48,.43)
+        tone=mix(tone,(.455,.164,.112),.49*nose)
+        orbit=g(a-.50,.29)*g(z-.011,.186)
+        tone=mix(tone,(.20,.059,.045),.79*orbit)
+        tone=mix(tone,(.256,.093,.079),.62*g(a-.46,.29)*g(z+.138,.085))
+        tone=mix(tone,(.050,.016,.012),.74*g(a-.507,.327)*g(z-(.113+.11*g(a-.676,.333)),.060))
+        lip=unit((.092-person.data.color_attributes['Pigment'].data[i].color[1])/.024)*unit((.52-a)/.135)*g(z+1.1,.28)
+        lip=max(lip,g(z+1.099,.088)*unit((.396-a)/.093))
+        tone=mix(tone,(.293,.083,.080),lip)
+        tone=mix(tone,(.214,.059,.046),.50*g(z+1.087,.029)*unit((.372-a)/.051))
+        tone=mix(tone,(.501,.236,.155),.23*g(x+.575,.44)*g(z+.89,.51))
+        gloss=.504-.120*nose-.031*cheek-.09*lip-.042*orbit
+        mask.append((lip,gloss,cheek))
+        cols.append(tone)
+    recolor(person,cols)
+    field=person.data.color_attributes.new(name='Surface zones',type='FLOAT_COLOR',domain='POINT')
+    field.data.foreach_set('color',[a for row in mask for a in (*row,1.)])
+    zones=addnode(m,'SeparateXYZ')
+    link(m,colorattr(m,'Surface zones'),zones.inputs[0])
+    finish(person,m)
+    xyz=addnode(m,'TexCoord').outputs['Object']
+    mottling=noise(m,xyz,112,4,.18)
+    pore=noise(m,xyz,2090,2,.29)
+    grain=noise(m,xyz,625,3,.17)
+    c=blend(m,colorattr(m),mottling,'OVERLAY',.155)
+    c=blend(m,c,grain,'OVERLAY',.288)
+    c=freckles(m,c,xyz,225,.119,(.365,.12,.049),.478)
+    c=freckles(m,c,xyz,493,.153,(.596,.39,.23),.326)
+    c=blend(m,c,pore,'OVERLAY',.305)
+    rough=blend(m,zones.outputs[1],grain,'OVERLAY',.44)
+    link(m,rough,bs.inputs['Roughness'])
+    warp=addnode(m,'VectorMath')
+    warp.operation='MULTIPLY'
+    warp.inputs[1].default_value=(1.,.38,.168)
+    link(m,xyz,warp.inputs[0])
+    striae=noise(m,warp.outputs[0],1345,3,.43)
+    c=blend(m,c,blend(m,c,striae,'OVERLAY',.47),'MIX',zones.outputs[0])
+    link(m,c,bs.inputs['Base Color'])
+    h=blend(m,blend(m,pore,grain,'MIX',.24),striae,'MIX',zones.outputs[0])
+    bump(m,bs,h,.000101,.344)
+    # Lip recess, lash roots and tear meniscus reflect more than flat black.
+    for name,rgb,rough in [('Cavity',(.138,.029,.018),.71),('Root',(.021,.007,.004),.64),
+                         ('Dark umber',(.035,.013,.007),.69),('Sable',(.071,.027,.012),.57),
+                         ('Waterline',(.33,.124,.094),.145)]:
+        mat=bpy.data.materials.get(name)
+        if not mat:continue
+        bs=shader(mat)
+        bs.inputs['Base Color'].default_value=(*rgb,1.)
+        bs.inputs['Roughness'].default_value=rough
+        if name=='Cavity':
+            bs.inputs['Emission Color'].default_value=(.21,.049,.035,1)
+            bs.inputs['Emission Strength'].default_value=.36
+        if name=='Waterline':
+            bs.inputs['Coat Weight'].default_value=.68
+            bs.inputs['Coat Roughness'].default_value=.064
+    iris=bpy.data.materials['Iris and limbus']
+    bs=shader(iris)
+    bs.inputs['Coat Weight'].default_value=.834
+    bs.inputs['Coat Roughness'].default_value=.082
+    bs.inputs['Roughness'].default_value=.52
+    bs.inputs['Specular IOR Level'].default_value=.24
+    globes=[ob for ob in scene.objects if ob.name.startswith('Corneal cap')]
+    check(len(globes)==2,'Missing eye geometry')
+    for ob in globes:
+        radius=max(v.co.z for v in ob.data.vertices)-min(v.co.z for v in ob.data.vertices)
+        centre=(max(v.co.x for v in ob.data.vertices)+min(v.co.x for v in ob.data.vertices))/2.
+        zmid=(max(v.co.z for v in ob.data.vertices)+min(v.co.z for v in ob.data.vertices))/2.
+        ymid=(max(v.co.y for v in ob.data.vertices)+min(v.co.y for v in ob.data.vertices))/2.
+        check(.38<radius/D<.6,'Eye scale')
+        pigments=[]
+        for vert in ob.data.vertices:
+            x=(vert.co.x-centre)/D
+            z=(vert.co.z-zmid)/D
+            a=p.atan2(z,x)
+            r=sqrt(x*x+z*z)/.0965
+            c=mix((.503,.392,.335),(.266,.128,.091),unit((r-1.08)*.85))
+            if vert.co.y<ymid:
+                fibre=.467+.119*sin(118*a+5*sin(13*a+4*r))+.12*cos(77*a+5*r)+.083*sin(180*a+14*r)
+                stroma=mix((.042,.012,.006),(.184,.093,.032),fibre)
+                stroma=mix(stroma,(.251,.117,.026),(.159+.095*sin(88*a+15*r))*g(r-.589,.118))
+                stroma=mix(stroma,(.021,.009,.006),unit((r-.82)*7.75))
+                stroma=mix(stroma,(.004,.0014,.001),unit((.445-r)*29.))
+                c=mix(stroma,c,unit((r-.95)*9.6))
+            pigments.append(scale(c,1.-.41*unit((z+.022)/.106)))
+        recolor(ob,pigments)
+    p.stats['zones']=len(mask)
 
 p.skin()
 p.textured_eyes()
 p.grooming(fit=refit)
 p.cloth(fit=refit)
-p.diadem()
+p.diadem(fit=refit)
 if detail:
     advanced()
 bpy.context.view_layer.update()
