@@ -1,0 +1,548 @@
+"""Check expression targets, visible geometry and surface attachments on a generated head.
+Runs entirely from the checked out extension and generated meshes. No downloaded face assets.
+"""
+import random, sys
+from math import sin,cos,atan2,exp,pi,sqrt,radians
+from mathutils.bvhtree import BVHTree
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+
+import addon_utils
+import bpy
+from mathutils import Vector
+
+out = Path(os.environ.get("MPFB_TEST_OUT", "test-output")).resolve()
+out.mkdir(exist_ok=True, parents=True)
+def check(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+mod = addon_utils.enable("bl_ext.user_default.mpfb", default_set=True, persistent=True)
+check(mod is not None and mod.MPFB_CONTEXTUAL_INFORMATION.get("SERVICES"),
+      "MPFB extension registration failed")
+from bl_ext.user_default.mpfb.services.humanservice import HumanService
+from bl_ext.user_default.mpfb.services.targetservice import TargetService
+
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
+settings = TargetService.get_default_macro_info_dict()
+settings.update(gender=0.0, age=0.55, weight=0.46, muscle=0.44, proportions=0.54)
+person = HumanService.create_human(mask_helpers=True, feet_on_ground=True,
+                                   scale=0.1, macro_detail_dict=settings)
+check(person.type == 'MESH' and len(person.data.vertices) > 14000, "Missing base topology")
+check(person.data.shape_keys and len(person.data.shape_keys.key_blocks) > 1, "Missing macro targets")
+mask = next(m for m in person.modifiers if m.type == "MASK")
+def points():
+    bpy.context.view_layer.update()
+    ob = person.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mat = ob.matrix_world.copy()
+    return [mat @ v.co for v in ob.data.vertices]
+
+
+variant=sys.argv[-1]
+assert variant in ('neutral','shaped')
+detail=variant=='shaped'
+rng=random.Random(11007)
+def unit(s):
+    return max(0., min(1.,s))
+def g(x,w):
+    return exp(-((x/w)**2))
+def lerp(u,v,s):
+    return u+(v-u)*s
+def mix(a,b,t):
+    return tuple(lerp(i,j,unit(t)) for i,j in zip(a,b))
+def scale(c,s):
+    return tuple(x*s for x in c)
+def curveval(p,t):
+    if t<=p[0][0]: return p[0][1]
+    for (x0,y0),(x1,y1) in zip(p,p[1:]):
+        if t<=x1: return lerp(y0,y1,(t-x0)/max(.0001,x1-x0))
+    return p[-1][1]
+
+mask.show_viewport=False
+base=points()
+def anchor(idx,vs):
+    return sum(vs[idx:idx+8],Vector())/8
+left,right=[anchor(i,base) for i in (13606,13614)]
+M=(left+right)*.5
+D=(left-right).length
+check(.04<D<.09, 'Unexpected mesh scale')
+def at(x,y,z): return M+D*Vector((x,y,z))
+def rel(pos): return (pos-M)/D
+
+targets={'head-oval':.32,'chin-width-decr':.265,'chin-height-decr':.165,
+         'chin-triangle':.13,'nose-scale-horiz-decr':.14,'nose-point-width-decr':.17,
+         'nose-hump-decr':.14,'nose-scale-depth-incr':.09,'mouth-cupidsbow-incr':.21,
+         'mouth-upperlip-volume-incr':.19,'mouth-lowerlip-volume-incr':.105,
+         'mouth-scale-horiz-decr':.065,'eyebrows-trans-down':.20}
+for side in ('l-','r-'):
+    for n,w in [('cheek-bones-incr',.255),('cheek-trans-up',.185),('cheek-volume-incr',.12),
+                ('eye-scale-incr',.17),('eye-height2-incr',.105),('eye-corner2-up',.108)]:
+        targets[side+n]=w
+applied={}
+skipped=[]
+if detail:
+    for name,weight in targets.items():
+        file=TargetService.target_full_path(name)
+        if not file or Path(file).name not in (name+'.target.gz',name+'.target'):
+            skipped.append(name)
+            continue
+        shape=TargetService.load_target(person,file,weight=weight)
+        applied[name]=round(shape.value,4)
+    check(len(applied)>=16,'Missing extension targets: '+str(skipped))
+raw=points()
+check(len(raw)==len(base), 'Target broke mesh topology')
+face_delta=max((a-b).length for a,b in zip(raw[:13380],base[:13380]) if a.z>M.z-2*D)
+if detail: check(face_delta>.00045, 'No shape deformation')
+def mark(i):return rel(raw[i])
+eyes=[anchor(13606,raw),anchor(13614,raw)]
+ipd=(eyes[0]-eyes[1]).length
+mask.show_viewport=True
+mask.show_render=True
+rig=HumanService.add_builtin_rig(person,'default',import_weights=True)
+check(rig and rig.type=='ARMATURE','Default rig was not generated')
+visible=points()
+check(5000<len(visible)<len(raw),'Helper geometry not masked')
+stats=dict(commit=os.getenv('GITHUB_SHA'),variant=variant,mpfb='.'.join(str(i) for i in mod.VERSION),
+           blender=bpy.app.version_string,targets=applied,skipped=skipped,surface=len(visible),
+           max_head_delta_mm=round(face_delta*1000,3),ipd_mm=round(ipd*1000,3),bones=len(rig.data.bones))
+print('TARGET_REPORT',json.dumps(stats),flush=True)
+
+def material(name,rgb,rough=.53,metal=0):
+    m=bpy.data.materials.new(name)
+    m.use_nodes=True
+    bs=m.node_tree.nodes.get('Principled BSDF')
+    bs.inputs['Base Color'].default_value=(*rgb,1.)
+    bs.inputs['Roughness'].default_value=rough
+    bs.inputs['Metallic'].default_value=metal
+    return m
+def shader(m):return m.node_tree.nodes.get('Principled BSDF')
+def addnode(m,name):
+    return m.node_tree.nodes.new('ShaderNode'+name)
+def link(m,out,inp):m.node_tree.links.new(out,inp)
+def colorattr(m,name='Pigment'):
+    n=addnode(m,'VertexColor')
+    n.layer_name=name
+    return n.outputs['Color']
+def colordata(obj,colors):
+    c=obj.data.color_attributes.new(name='Pigment',type='FLOAT_COLOR',domain='POINT')
+    c.data.foreach_set('color',[v for rgb in colors for v in (*rgb,1.)])
+def finish(obj,mat):
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    for p in obj.data.polygons:
+        p.material_index=0
+        p.use_smooth=True
+    return obj
+def grid(label,n,m,fn,mat,wrap=False,rev=False):
+    verts=[fn(i/n,j/m) for i in range(n if wrap else n+1) for j in range(m+1)]
+    faces=[]
+    for i in range(n):
+        for j in range(m):
+            a=i*(m+1)+j
+            b=(i+1)*(m+1)+j
+            if wrap: b%=n*(m+1)
+            face=[a,b,b+1,a+1]
+            faces.append(face[::-1] if rev else face)
+    mesh=bpy.data.meshes.new(label)
+    mesh.from_pydata(verts,[],faces)
+    mesh.update()
+    ob=bpy.data.objects.new(label,mesh)
+    bpy.context.collection.objects.link(ob)
+    return finish(ob,mat)
+def ball(name,pos,sz,mat,seg=32):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=seg,ring_count=seg//2,location=pos)
+    ob=bpy.context.object
+    ob.name=name
+    ob.scale=Vector(sz)*D
+    return finish(ob,mat)
+def strands(name,m,arr,rad,res=1):
+    data=bpy.data.curves.new(name,'CURVE')
+    data.dimensions='3D'
+    data.bevel_depth=rad*D
+    data.bevel_resolution=res
+    data.resolution_u=3
+    data.materials.append(m)
+    for line in arr:
+        s=data.splines.new('NURBS')
+        s.points.add(len(line)-1)
+        for p,(co,r) in zip(s.points,line):
+            p.co=(*co,1)
+            p.radius=r
+        s.order_u=min(4,len(line))
+        s.use_endpoint_u=True
+    ob=bpy.data.objects.new(name,data)
+    bpy.context.collection.objects.link(ob)
+    return ob
+
+# All three tests lock the projection, world transform, lens and lights.
+scene=bpy.context.scene
+scene.render.engine='CYCLES'
+scene.cycles.device='CPU'
+scene.cycles.samples=36
+scene.cycles.use_denoising=True
+scene.cycles.seed=114
+scene.cycles.max_bounces=5
+scene.cycles.diffuse_bounces=2
+scene.cycles.use_adaptive_sampling=True
+scene.cycles.adaptive_threshold=.024
+scene.render.resolution_x=1920
+scene.render.resolution_y=1080
+scene.render.resolution_percentage=100
+scene.render.image_settings.file_format='PNG'
+scene.render.image_settings.color_mode='RGB'
+scene.render.film_transparent=False
+scene.world=bpy.data.worlds.new('Room')
+scene.world.use_nodes=True
+back=scene.world.node_tree.nodes.get('Background')
+back.inputs['Color'].default_value=(.105,.086,.080,1)
+back.inputs['Strength'].default_value=.30
+scene.view_settings.view_transform='AgX'
+scene.view_settings.look='AgX - Medium High Contrast'
+target=at(.010,0,-.453)
+def aim(ob,t):ob.rotation_euler=(t-ob.location).to_track_quat('-Z','Y').to_euler()
+bpy.ops.object.camera_add(location=target+Vector((0,-1,0)))
+cam=scene.camera=bpy.context.object
+cam.data.type='ORTHO'
+cam.data.ortho_scale=D*6.40
+cam.data.clip_start=.01
+aim(cam,target)
+bpy.context.view_layer.update()
+locked=cam.matrix_world.copy()
+stats.update(ortho_width=round(cam.data.ortho_scale,8),camera=[round(i,7) for row in locked for i in row])
+def area(name,pos,r,power,rgb,focus=(0,0,-.35)):
+    bpy.ops.object.light_add(type='AREA',location=at(*pos))
+    l=bpy.context.object
+    l.name=name
+    l.data.shape='DISK'
+    l.data.size=D*r
+    l.data.energy=power
+    l.data.color=rgb
+    aim(l,at(*focus))
+area('Clerestory',(3.2,-5,4.8),4.9,4.5,(.85,.90,1))
+area('West bounce',(-3.4,-4.0,1.8),3.7,2.05,(1,.66,.43))
+area('Low amber',(-2.55,-2.7,-2.43),1.55,1.85,(1,.365,.095),(-.6,0,-.85))
+area('Veil rim',(4.5,1.6,2.25),2.3,6.1,(.73,.79,1))
+area('Eye glint',(-1.15,-5,1.6),.47,.44,(1,.88,.75))
+# Soft-focus wall painted analytically at infinity in scene coordinates.
+wall=bpy.data.materials.new('Apse')
+wall.use_nodes=True
+nt=wall.node_tree
+nt.nodes.clear()
+em=addnode(wall,'Emission')
+link(wall,colorattr(wall),em.inputs[0])
+link(wall,em.outputs[0],addnode(wall,'OutputMaterial').inputs[0])
+wallcol=[]
+def wallpoint(u,v):
+    x,z=8*u-4,5*v-3
+    c=mix((.034,.018,.012),(.087,.078,.102),unit((x-1)*.5))
+    for a,b,r in [(-2.67,.73,.098),(-2.53,1.064,.082),(-2.81,.28,.069)]:
+        d=math.hypot(x-a,z-b)
+        c=tuple(p+t*(.65*unit((1.14*r-d)/(.39*r))+.26*g(d,2.4*r)) for p,t in zip(c,(.55,.217,.071)))
+    wallcol.append(c)
+    return at(x,6,z)
+flat=grid('Apse',320,210,wallpoint,wall)
+colordata(flat,wallcol)
+flat.visible_shadow=False
+flat.visible_diffuse=False
+flat.visible_glossy=False
+
+finish(person,material('Clay',(.525,.35,.25)))
+sub=person.modifiers.new('Surface','SUBSURF')
+sub.levels=2
+sub.render_levels=2
+bpy.context.view_layer.update()
+surface=BVHTree.FromObject(person,bpy.context.evaluated_depsgraph_get())
+W=person.matrix_world.copy()
+I=W.inverted()
+def depth(x,z,fallback=-.22):
+    orig=I @ at(x,-3,z)
+    hit=surface.ray_cast(orig,(I.to_3x3() @ Vector((0,1,0))).normalized())[0]
+    if hit is None:return fallback
+    return rel(W @ hit).y
+def render(name,spp):
+    bpy.context.view_layer.update()
+    check(cam.matrix_world==locked,'Camera transform changed')
+    path=out/(name+'.png')
+    scene.cycles.samples=spp
+    scene.render.filepath=str(path)
+    bpy.ops.render.render(write_still=True)
+    check(path.stat().st_size>30000,'Empty frame')
+    stats[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+    print('RENDERED',name,stats[name],flush=True)
+plain=[]
+for e in eyes:
+    plain.append(ball('Clay test eye',e,(.241,.241,.241),material('Sclera',(.65,.55,.45),.32),64))
+    plain.append(ball('Iris',e+Vector((0,-.219*D,0)),(.096,.025,.096),material('Clay iris',(.112,.075,.050),.25),64))
+    plain.append(ball('Pupil',e+Vector((0,-.242*D,0)),(.043,.006,.043),material('Clay pupil',(.017,.011,.009),.22)))
+plain.append(ball('Opaque collar',at(0,.24,-2.40),(2.72,1.34,.74),material('Collar',(.045,.051,.067)),72))
+check(target.z-1.80*D>max(v.z for v in visible)-.34, 'Unexpected portrait crop')
+render('mpfb-base' if not detail else 'mpfb-shape',24)
+for ob in plain: ob.hide_render=True
+
+def surface_shader(m,src,amount=1.0,cloth=False):
+    # Object-space structures are measured in metres, independent of camera zoom.
+    bs=shader(m)
+    tc=addnode(m,'TexCoord').outputs['Object']
+    def noise(freq,detail=3):
+        n=addnode(m,'TexNoise')
+        n.inputs['Scale'].default_value=freq
+        n.inputs['Detail'].default_value=detail
+        n.inputs['Roughness'].default_value=.65
+        link(m,tc,n.inputs['Vector'])
+        return n.outputs[0]
+    def blend(a,b,mode,f):
+        n=addnode(m,'MixRGB')
+        n.blend_type=mode
+        n.inputs[0].default_value=f
+        for k,v in enumerate((a,b)):
+            if isinstance(v,tuple):n.inputs[k+1].default_value=(*v,1)
+            else:link(m,v,n.inputs[k+1])
+        return n.outputs[0]
+    grain=noise(1650,2.5)
+    n=noise(185,3)
+    c=blend(src,n,'OVERLAY',.22*amount)
+    height=grain
+    if cloth:
+        waves=[]
+        for axis in ('X','Z'):
+            w=addnode(m,'TexWave')
+            w.wave_type='BANDS'
+            w.bands_direction=axis
+            link(m,tc,w.inputs['Vector'])
+            w.inputs['Scale'].default_value=474 if axis=='X' else 414
+            w.inputs['Distortion'].default_value=3.4
+            w.inputs['Detail Scale'].default_value=52
+            waves.append(w.outputs[0])
+        height=blend(blend(*waves,'MULTIPLY',.85),grain,'MIX',.38)
+        bs.inputs['Sheen Weight'].default_value=.39
+        bs.inputs['Sheen Roughness'].default_value=.65
+    else:
+        # Pore clusters and a sparse wash of melanin.
+        vor=addnode(m,'TexVoronoi')
+        vor.inputs['Scale'].default_value=325
+        link(m,tc,vor.inputs['Vector'])
+        r=addnode(m,'ValToRGB')
+        r.color_ramp.elements[0].position=.048
+        r.color_ramp.elements[1].position=.151
+        r.color_ramp.elements[0].color=(.53,.31,.19,1)
+        link(m,vor.outputs['Distance'],r.inputs[0])
+        c=blend(c,r.outputs[0],'MULTIPLY',.54)
+    link(m,blend(c,height,'OVERLAY',.145*amount),bs.inputs['Base Color'])
+    bump=addnode(m,'Bump')
+    bump.inputs['Strength'].default_value=.30 if cloth else .17
+    bump.inputs['Distance'].default_value=.00015 if cloth else .000060
+    link(m,height,bump.inputs['Height'])
+    link(m,bump.outputs['Normal'],bs.inputs['Normal'])
+
+def skin():
+    m=material('Complexion',(.38,.16,.09),.476)
+    bs=shader(m)
+    bs.inputs['Subsurface Weight'].default_value=.22
+    bs.inputs['Subsurface Scale'].default_value=.00125
+    bs.inputs['Subsurface Radius'].default_value=(1.,.41,.21)
+    bs.inputs['Specular IOR Level'].default_value=.32
+    liprings=[[455,454,450,456,409,5354,410,411,408,407,3737,402,403,3702,404,405,406,480,486,492,7241,7235,7166,7165,7164,10370,7163,7162,10405,7167,7168,7171,7170,11956,7169,7215,7210,7214],[466,463,460,457,451,5351,447,413,412,424,3736,422,423,3703,441,440,478,484,490,496,7245,7239,7233,7200,7201,10371,7183,7182,10404,7184,7172,7173,7207,11953,7211,7216,7219,7222],[467,464,461,458,452,5352,448,415,414,427,3735,425,426,3704,442,439,477,483,489,495,7244,7238,7232,7199,7202,10372,7186,7185,10403,7187,7174,7175,7208,11954,7212,7217,7220,7223],[509,508,507,506,505,5361,504,497,498,499,3734,500,501,3705,503,502,510,511,512,513,7260,7259,7258,7251,7252,10373,7250,7249,10402,7248,7247,7246,7253,11963,7254,7255,7256,7257],[468,465,462,459,453,5353,449,417,416,430,3733,428,429,3706,443,438,476,482,488,494,7243,7237,7231,7198,7203,10374,7189,7188,10401,7190,7176,7177,7209,11955,7213,7218,7221,7224],[474,473,472,471,470,5362,469,419,418,433,3732,431,432,3707,444,437,475,481,487,493,7242,7236,7230,7197,7204,10375,7192,7191,10400,7193,7178,7179,7225,11964,7226,7227,7228,7229]]
+    lipstick={i:w for ring,w in zip(liprings,(.17,.81,.97,1,.93,.82)) for i in ring}
+    colors=[]
+    for i,p in enumerate(raw):
+        x,y,z=rel(p)
+        a=abs(x)
+        c=(.424,.194,.119)
+        c=mix(c,(.478,.146,.091),.53*g(a-.655,.34)*g(z+.42,.294))
+        c=mix(c,(.35,.114,.069),.50*g(a,.21)*g(z+.66,.139))
+        c=mix(c,(.24,.083,.066),.65*g(a-.5,.303)*g(z-.031,.186))
+        c=mix(c,(.265,.122,.106),.56*g(a-.45,.31)*g(z+.156,.094))
+        c=mix(c,(.11,.043,.024),.62*g(a-.513,.36)*g(z-(.165+.094*g(a-.71,.348)),.052))
+        c=mix(c,(.374,.078,.063),lipstick.get(i,0))
+        if i in liprings[-1]:c=scale(c,.66)
+        colors.append(c)
+    colordata(person,colors)
+    surface_shader(m,colorattr(m))
+    finish(person,m)
+    # Dark recess behind the lips. Recess follows the head, not the projection.
+    center=mark(474)
+    ball('Mouth cavity',at(0,center.y+.115,center.z),(.36,.049,.086),material('Cavity',(.017,.003,.003),.81))
+
+def textured_eyes():
+    iris=material('Iris and limbus',(.18,.087,.03),.33)
+    bs=shader(iris)
+    bs.inputs['Coat Weight'].default_value=.9
+    bs.inputs['Coat Roughness'].default_value=.075
+    bs.inputs['Coat IOR'].default_value=1.376
+    link(iris,colorattr(iris),bs.inputs['Base Color'])
+    radii=[]
+    for e in eyes:
+        s=1 if e.x>M.x else -1
+        lid=[6785,6825,6828,6838] if s==1 else [1,44,47,54]
+        r=.98*min((raw[k]-e).length for k in lid)/D
+        r=max(.231,min(.263,r))
+        radii.append(round(r*D*1000,3))
+        C=e+Vector((-s*.004,-.003,-.004))*D
+        cols=[]
+        def globe(u,v):
+            a=2*pi*u
+            q=.0001+(pi-.0002)*(v*.44+.56*v*v)
+            rx=sin(q)*r
+            t=rx/.093
+            c=mix((.62,.54,.48),(.492,.265,.208),unit((t-1.12)*.84))
+            if q<pi*.5 and t<1.04:
+                spokes=.55+.14*sin(162*a+2.4*sin(9*t+19*a))+.15*cos(87*a+4*sin(3*t+21*a))+.09*sin(246*a+18*t)+rng.uniform(-.11,.11)
+                c=mix((.025,.010,.005),(.257,.124,.039),spokes)
+                c=mix(c,(.35,.132,.026),.45*g(t-.555,.113))
+                c=mix(c,(.022,.007,.004),unit((t-.77)*5.1))
+                c=mix(c,(.003,.0015,.0013),unit((.47-t)*27.))
+            cols.append(c)
+            return C+Vector((rx*cos(a),-r*cos(q)-.008*g(t,.83),rx*sin(a)))*D
+        globe_ob=grid('Corneal cap',272,196,globe,iris,True,True)
+        colordata(globe_ob,cols)
+    stats['globe_radius_mm']=radii
+
+def grooming():
+    umber=material('Dark umber',(.029,.012,.008),.65)
+    deep=material('Root',(.010,.0045,.003),.54)
+    sable=material('Sable',(.084,.033,.016),.59)
+    wet=material('Waterline',(.259,.072,.057),.24)
+    upper=[[69,66,63,102,60,57,54,1,0,6,9,12,15,18,21],
+           [6853,6850,6847,6886,6844,6841,6838,6785,6784,6790,6793,6796,6799,6802,6805]]
+    lower=[[69,72,53,5080,50,47,44,41,36,33,30,5078,27,24,21],
+           [6853,6856,6837,11695,6834,6831,6828,6825,6820,6817,6814,11693,6811,6808,6805]]
+    for sign,U,L in zip((-1,1),upper,lower):
+        brows=[[],[],[]]
+        for i in range(635):
+            t=rng.random()
+            a=.156+.738*t
+            z=.159+.104*sin(t*2.42)+.019*t + (.009 if sign>0 else -.004)
+            w=.08*(1-.75*t**2)
+            z+=rng.gauss(0,.30)*w
+            x=sign*a
+            root=depth(x,z)
+            length=rng.uniform(.057,.141)*(.7+.4*sin(t*pi))
+            rise=(.058-.079*t+rng.uniform(-.022,.022))
+            line=[]
+            for j in range(4):
+                u=j/3
+                X=x+sign*length*u*(.33+.67*unit(t*5))
+                Z=z+rise*u+.013*sin(pi*u)
+                y=depth(X,Z,root)-.0028-.0055*sin(pi*u)
+                line.append((at(X,y,Z),[.8,1,.66,.045][j]*rng.uniform(.71,1.16)))
+            brows[rng.choices([0,1,2],[.58,.26,.16])[0]].append(line)
+        for mat,arr in zip([umber,deep,sable],brows):strands('Brow fibres',mat,arr,.00178)
+        for high,loop in [(True,U),(False,L)]:
+            centers=[mark(i) for i in loop]
+            lengths=[0.]
+            for a,b in zip(centers,centers[1:]): lengths.append(lengths[-1]+(a-b).length)
+            def sample(t):
+                f=t*lengths[-1]
+                for a in range(1,len(centers)):
+                    if f<=lengths[a]:
+                        return centers[a-1].lerp(centers[a],(f-lengths[a-1])/max(1e-6,lengths[a]-lengths[a-1]))
+                return centers[-1]
+            rootline=[(at(c.x,c.y-.0038,c.z),.81) for c in centers]
+            strands('Lid margin',umber if high else wet,[rootline],.0045 if high else .003)
+            arr=[]
+            count=123 if high else 57
+            for i in range(count):
+                t=.104+.847*(i+rng.random())/count
+                p=sample(t)
+                size=(.035+.073*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
+                sweep=sign*((t-.34)*.81+rng.uniform(-.17,.16))
+                arr.append([(at(p.x+sweep*size*u,p.y-.003-size*(.75*u+.19*sin(pi*u)),
+                        p.z+(1 if high else -1)*size*(.12*u+.60*u*u)),r)
+                        for u,r in [(0,.91),(.35,.95),(.75,.51),(1,.055)]])
+            strands('Upper lashes' if high else 'Lower lashes',deep if high else umber,arr,.00166 if high else .0011)
+
+def cloth():
+    ivory=material('Unbleached linen',(.69,.54,.368),.77)
+    surface_shader(ivory,(.685,.552,.412),.86,True)
+    band=material('Linen binding',(.70,.53,.362),.73)
+    surface_shader(band,(.74,.589,.429),.95,True)
+    selvedge=material('Selvedge',(.493,.336,.212),.82)
+    chin=-min(mark(i).z for i in (991,5171,5211))
+    chin=min(1.93,max(1.55,chin))
+    # A fitted oval lining flares into a pleated panel on each shoulder.
+    def opening(a):
+        co=cos(a)
+        x=.966*sin(a)*(1+.112*co)
+        z=.87-(.87+chin-.071)*(.5-.5*co)
+        y=depth(x,z,-.205)
+        return Vector((x,min(-.103,y)-.051,z))
+    n=280
+    profile=[opening(i*2*pi/n) for i in range(n)]
+    for rep in range(4):
+        profile=[(profile[(i-1)%n]+2*profile[i]+profile[(i+1)%n])*.25 for i in range(n)]
+    def panel(u,v):
+        theta=u*2*pi
+        a=math.acos(cos(theta))/pi
+        sign=1 if sin(theta)>=0 else -1
+        p=profile[round(u*n)%n]
+        outside=Vector((sign*curveval([(0,0),(.16,1.21),(.30,1.51),(.38,1.63),(.46,1.81),(.54,2.18),(.72,3.46),(.84,3.62),(1,0)],a),
+                       .306-.76*a**3,curveval([(0,2.22),(.16,1.90),(.3,.87),(.38,.361),(.46,-.04),(.54,-.52),(.72,-2.48),(.84,-3),(1,-3.2)],a)))
+        p=p.lerp(outside,v)
+        folds=.067*sin(18*theta+1.4*v)+.038*sin(39*theta+2.5*v)+.021*cos(61*theta-3*v)
+        p.y+=folds*(.32+.68*v)-.155*sin(pi*v)-.054*g(v-.048,.038)-.025*g(v-.111,.029)
+        p.y-=.5*unit((a-.72)*4)*sin(pi*v)
+        return M+D*p
+    veil=grid('Pleated wimple',n,66,panel,ivory,True,True)
+    sm=veil.modifiers.new('Linen smoothing','SUBSURF')
+    sm.render_levels=1
+    solid=veil.modifiers.new('Folded hem','SOLIDIFY')
+    solid.thickness=D*.017
+    solid.offset=0
+    for v in (.013,.030):
+        arr=[(panel(i/n,v)+D*Vector((0,-.011,0)),1) for i in range(n+1)]
+        strands('Seam',selvedge if v<.02 else band,[arr],.0033)
+    def coif(u,v):
+        a=(u-.5)*pi
+        x=1.53*sin(a)
+        z=.594-.465*(abs(x)/1.48)**2.15+.013*sin(4*a)+v*(.688+.17*abs(sin(a)))
+        y=.172-.876*cos(a)-.036*sin(v*pi)-.012*sin(15*a+v)*sin(v*pi)
+        return at(x,y,z)
+    co=grid('Brow band',160,34,coif,band)
+    solid=co.modifiers.new('Fabric thickness','SOLIDIFY')
+    solid.thickness=.00133
+    for t in [0,.046]:
+        strands('Woven edge',band if t==0 else selvedge,[[(coif(i/180,t)+Vector((0,-.00035,0)),1) for i in range(181)]],.008 if not t else .002)
+    # An opaque fabric inset extends behind the exposed seams.
+    ball('Fold under chin',at(0,.065,-2.4),(1.86,1.025,.76),ivory,64)
+    stats['chin_d']=round(chin,4)
+
+def diadem():
+    gold=material('Gilt bronze',(.611,.32,.093),.29,.9)
+    light=material('Bright gold',(.856,.488,.144),.218,.92)
+    dark=material('Recessed patina',(.23,.087,.024),.42,.74)
+    pearl=material('Pearl',(.84,.788,.645),.203,.23)
+    garnet=material('Garnet',(.231,.009,.016),.174,.34)
+    shader(garnet).inputs['Coat Weight'].default_value=.65
+    def ring(a,d,z):
+        return at((1.514+d)*sin(a),.219-(1.064+d)*cos(a),1.088+z-.287*(1-cos(a)))
+    grid('Chased band',240,12,lambda u,v:ring(2*pi*u,.025*sin(v*pi),.35*v),gold,True)
+    for z,r,metal in [(.004,.028,light),(.052,.013,dark),(.081,.009,light),(.32,.017,light),(.347,.026,gold)]:
+        strands('Fillet',metal,[[(ring(i*pi/120,.024,z),1) for i in range(241)]],r,2)
+    for i in range(-57,58):
+        ball('Granulation',ring(i*.027,.038,.06),(.017,.018,.017),light,12)
+    for i in range(-16,17):
+        a=.095*i
+        gem=garnet if i%5==0 else pearl
+        r=.074 if i%5==0 else (.056 if i%2==0 else .045)
+        pos=ring(a,.06,.19+.021*cos(i*pi))
+        mount=ball('Bezel',pos,(r*1.39,.047,r*1.42),light,32)
+        mount.rotation_euler.z=a
+        ball('Cabochon',ring(a,.104,.19+.021*cos(i*pi)),(r,r*.94,r),gem,32)
+        path=[]
+        for j in range(21):
+            t=j/20
+            path.append((ring(a+.095*(t-.5),.056,.189+(-1)**i*.109*sin(pi*t)),1))
+        strands('Scroll',light,[path],.012,2)
+if detail:
+    skin()
+    textured_eyes()
+    grooming()
+    cloth()
+    diadem()
+    render('mpfb-dressed',64)
+(out/(variant+'.json')).write_text(json.dumps(stats,sort_keys=True,indent=2)+'\n')
+print('PROFILE_TEST_OK',json.dumps(stats,sort_keys=True),flush=True)

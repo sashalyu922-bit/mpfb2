@@ -1,0 +1,68 @@
+name: MPFB portrait target and material regression
+on:
+  push:
+    branches:
+      - ci/mpfb-face-fit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blender:
+    name: Blender 4.5 / facial targets, materials and attachment test
+    if: github.repository == 'sashalyu922-bit/mpfb2' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch official Linux Blender and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          version=4.5.3
+          base=https://download.blender.org/release/Blender4.5
+          archive="blender-$version-linux-x64.tar.xz"
+          curl --retry 3 -fsSL "$base/blender-$version.sha256" -o blender.sha256
+          curl --retry 3 -fsSL "$base/$archive" -o "$archive"
+          awk -v file="$archive" '$2 == file || $2 == "*"file {print $1"  "file}' blender.sha256 | sha256sum -c -
+          mkdir -p blender
+          tar -xf "$archive" -C blender --strip-components=1
+          "$RUNNER_TEMP/blender/blender" --version
+      - name: Load the checked-out extension and check three portrait variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLENDER_USER_EXTENSIONS="$RUNNER_TEMP/extensions"
+          export MPFB_TEST_OUT="$RUNNER_TEMP/test-output"
+          mkdir -p "$BLENDER_USER_EXTENSIONS/user_default"
+          cp -R "$GITHUB_WORKSPACE/src/mpfb" "$BLENDER_USER_EXTENSIONS/user_default/mpfb"
+          for variant in neutral shaped; do
+            "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/portrait_materials.py -- "$variant"
+          done
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          out = pathlib.Path(os.environ['MPFB_TEST_OUT'])
+          neutral,shaped=[json.loads((out/(v+'.json')).read_text()) for v in ('neutral','shaped')]
+          for key in ('camera','ortho_width','surface','bones','commit'):
+              assert neutral[key]==shaped[key], key
+          keys=['mpfb-base','mpfb-shape','mpfb-dressed']
+          hashes=[hashlib.sha256((out/(k+'.png')).read_bytes()).hexdigest() for k in keys]
+          assert len(set(hashes)) == 3
+          assert hashes == [neutral[keys[0]],shaped[keys[1]],shaped[keys[2]]]
+          print('MATCHED_CAMERA_OK',hashes)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              print('## Surface and projection regression',file=f)
+              print('Identical projection and topology verified. All three PNGs differ.',file=f)
+              print('Targets applied',len(shaped['targets']),'Max change in mm',shaped['max_head_delta_mm'],file=f)
+          PY
+      - name: Save verified surface diagnostics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mpfb-portrait-test
+          path: ${{ runner.temp }}/test-output/
+          if-no-files-found: error
+          retention-days: 3
