@@ -328,7 +328,8 @@ for e in eyes:
     plain.append(ball('Pupil',e+Vector((0,-.242*D,0)),(.043,.006,.043),material('Clay pupil',(.017,.011,.009),.22)))
 plain.append(ball('Opaque collar',at(0,.24,-2.40),(2.72,1.34,.74),material('Collar',(.045,.051,.067)),72))
 check(target.z-1.80*D>max(v.z for v in visible)-.34, 'Unexpected portrait crop')
-render('mpfb-base' if not detail else 'mpfb-shape',24)
+if __name__=='__main__':
+    render('mpfb-base' if not detail else 'mpfb-shape',24)
 for ob in plain: ob.hide_render=True
 
 def surface_shader(m,src,amount=1.0,cloth=False):
@@ -601,12 +602,13 @@ def diadem():
             t=j/20
             path.append((ring(a+.095*(t-.5),.056,.189+(-1)**i*.109*sin(pi*t)),1))
         strands('Scroll',light,[path],.012,2)
-if detail:
-    skin()
-    textured_eyes()
-    grooming()
-    cloth()
-    diadem()
-    render('mpfb-dressed',72)
-(out/(variant+'.json')).write_text(json.dumps(stats,sort_keys=True,indent=2)+'\n')
-print('PROFILE_TEST_OK',json.dumps(stats,sort_keys=True),flush=True)
+if __name__=='__main__':
+    if detail:
+        skin()
+        textured_eyes()
+        grooming()
+        cloth()
+        diadem()
+        render('mpfb-dressed',72)
+    (out/(variant+'.json')).write_text(json.dumps(stats,sort_keys=True,indent=2)+'\n')
+    print('PROFILE_TEST_OK',json.dumps(stats,sort_keys=True),flush=True)

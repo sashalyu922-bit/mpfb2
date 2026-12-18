@@ -1,0 +1,76 @@
+name: MPFB expression fidelity in a CPU image pipeline
+on:
+  push:
+    branches:
+      - ci/mpfb-expression-roundtrip
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blender:
+    name: Expression round trip / Blender 4.5 on CPU
+    if: github.repository == 'sashalyu922-bit/mpfb2' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch official Linux Blender and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          version=4.5.3
+          base=https://download.blender.org/release/Blender4.5
+          archive="blender-$version-linux-x64.tar.xz"
+          curl --retry 3 -fsSL "$base/blender-$version.sha256" -o blender.sha256
+          curl --retry 3 -fsSL "$base/$archive" -o "$archive"
+          awk -v file="$archive" '$2 == file || $2 == "*"file {print $1"  "file}' blender.sha256 | sha256sum -c -
+          mkdir -p blender
+          tar -xf "$archive" -C blender --strip-components=1
+          "$RUNNER_TEMP/blender/blender" --version
+      - name: Render three poses from MPFB target data
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLENDER_USER_EXTENSIONS="$RUNNER_TEMP/extensions"
+          export MPFB_TEST_OUT="$RUNNER_TEMP/test-output"
+          export MPFB_FACE_PACK="$RUNNER_TEMP/faceunits01.zip"
+          mkdir -p "$BLENDER_USER_EXTENSIONS/user_default"
+          cp -R "$GITHUB_WORKSPACE/src/mpfb" "$BLENDER_USER_EXTENSIONS/user_default/mpfb"
+          for site in files.makehumancommunity.org files2.makehumancommunity.org; do
+            if curl -fsSL --proto '=https' --max-time 40 --max-filesize 3000000 "https://$site/functional/faceunits01.zip" -o "$MPFB_FACE_PACK" && python3 -m zipfile -l "$MPFB_FACE_PACK" >/dev/null; then
+              break
+            fi
+          done
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/expression_probe.py -- shaped
+          test -s "$MPFB_TEST_OUT/geometry.json"
+      - name: Check image-to-image fidelity for MPFB eyelid controls
+        shell: bash
+        env:
+          MPFB_TEST_OUT: ${{ runner.temp }}/test-output
+          HF_HOME: ${{ runner.temp }}/model
+          HF_HUB_DISABLE_XET: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_DOWNLOAD_TIMEOUT: '120'
+          OMP_NUM_THREADS: '4'
+          MKL_NUM_THREADS: '4'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/model-env"
+          source "$RUNNER_TEMP/model-env/bin/activate"
+          python -m pip install -q --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu torchvision==0.23.0+cpu
+          python -m pip install -q --no-cache-dir --only-binary=:all: diffusers==0.35.1 transformers==4.55.4 accelerate==1.10.1 huggingface_hub==0.34.4 safetensors==0.6.2 numpy==2.2.6
+          python test/ci/check_reconstruction.py
+          test -s "$MPFB_TEST_OUT/reconstruction.json"
+      - name: Keep only the control images and test metrics for three days
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mpfb-expression-probe
+          path: ${{ runner.temp }}/test-output/
+          if-no-files-found: warn
+          retention-days: 3
