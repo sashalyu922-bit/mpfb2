@@ -1,0 +1,58 @@
+name: MPFB paired lid motion regression
+on:
+  push:
+    branches:
+      - ci/mpfb-lid-motion
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blender:
+    name: Temporal continuity on a generated head
+    if: github.repository == 'sashalyu922-bit/mpfb2' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch official Linux Blender and verify its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          version=4.5.3
+          base=https://download.blender.org/release/Blender4.5
+          archive="blender-$version-linux-x64.tar.xz"
+          curl --retry 3 -fsSL "$base/blender-$version.sha256" -o blender.sha256
+          curl --retry 3 -fsSL "$base/$archive" -o "$archive"
+          awk -v file="$archive" '$2 == file || $2 == "*"file {print $1"  "file}' blender.sha256 | sha256sum -c -
+          mkdir -p blender
+          tar -xf "$archive" -C blender --strip-components=1
+          "$RUNNER_TEMP/blender/blender" --version
+      - name: Measure lid gaps and cheek response on animated mesh
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLENDER_USER_EXTENSIONS="$RUNNER_TEMP/extensions"
+          export MPFB_TEST_OUT="$RUNNER_TEMP/test-output"
+          export MPFB_FACE_PACK="$RUNNER_TEMP/faceunits01.zip"
+          mkdir -p "$BLENDER_USER_EXTENSIONS/user_default"
+          cp -R "$GITHUB_WORKSPACE/src/mpfb" "$BLENDER_USER_EXTENSIONS/user_default/mpfb"
+          for site in files.makehumancommunity.org files2.makehumancommunity.org; do
+            if curl -fsSL --proto '=https' --max-time 40 --max-filesize 3000000 "https://$site/functional/faceunits01.zip" -o "$MPFB_FACE_PACK" && python3 -m zipfile -l "$MPFB_FACE_PACK" >/dev/null; then
+              break
+            fi
+          done
+          echo "d113107bd7eb59f3af4df6fc0ec29bfcc593f496d0b336aec14f086a80ce7146  $MPFB_FACE_PACK" | sha256sum -c -
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/lid_motion.py -- shaped
+          test -s "$MPFB_TEST_OUT/temporal.json"
+      - name: Save numeric test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: temporal-metrics
+          path: ${{ runner.temp }}/test-output/temporal.json
+          if-no-files-found: error
+          retention-days: 3
