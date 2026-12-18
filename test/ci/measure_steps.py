@@ -19,71 +19,50 @@ def fetch(name,url):
     print('FIXTURE',name,hashlib.sha256(file.read_bytes()).hexdigest(),flush=True)
     return str(file)
 
-def frames(path,start,end,maxfps):
-    cap=cv2.VideoCapture(path)
-    fps=cap.get(cv2.CAP_PROP_FPS)
-    assert cap.isOpened() and 1 < fps < 130,(path,fps)
-    f0=int(start*fps)
-    cap.set(cv2.CAP_PROP_POS_FRAMES,f0)
-    nxt=start-.0001
-    for k in range(f0,int(end*fps)):
-        ok,frm=cap.read()
-        if not ok:break
-        if k/fps<nxt:continue
-        nxt+=1/maxfps
-        if frm.shape[1]>960:frm=cv2.resize(frm,(960,round(frm.shape[0]*960/frm.shape[1])),interpolation=cv2.INTER_AREA)
-        yield k/fps,mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(frm,cv2.COLOR_BGR2RGB))
-    cap.release()
 
-def pose():
+def scan():
     model=fetch('p.task','https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task')
-    options=v.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=model),running_mode=v.RunningMode.VIDEO,
-              num_poses=1,min_pose_detection_confidence=.30,min_pose_presence_confidence=.31,min_tracking_confidence=.36)
-    src='https://journals.plos.org/plosone/article/file?id=10.1371%2Fjournal.pone.0179637.s001&type=supplementary'
-    path=fetch('stairs.mp4',src)
+    file='https://api.nga.gov/iiif/66a6710e-8f52-4e28-a9ba-6f429dc661de/full/'
+    for size in ['full','!4800,4800','!2400,2400']:
+        try:
+            path=fetch('plate.jpg',file+size+'/0/default.jpg')
+            a=cv2.imread(path,0)
+            if a is not None:break
+        except subprocess.CalledProcessError:continue
+    assert a is not None
+    print('PLATE_SIZE',a.shape,flush=True)
+    scale=a.shape[1]/800
+    options=v.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=model),running_mode=v.RunningMode.IMAGE,
+              num_poses=1,min_pose_detection_confidence=.22,min_pose_presence_confidence=.25)
     ids=[11,12,23,24,25,26,27,28,29,30,31,32]
     found=[]
     with v.PoseLandmarker.create_from_options(options) as d:
-        for t,img in frames(path,0,60,25):
-            r=d.detect_for_video(img,int(t*1000))
-            if not r.pose_world_landmarks:continue
-            f=r.pose_world_landmarks[0]
-            hip_y=(r.pose_landmarks[0][23].y+r.pose_landmarks[0][24].y)/2
-            score=np.mean([f[i].visibility for i in ids[2:8]])
-            if score<.38:continue
-            found.append([t,hip_y,score]+[z for i in ids for z in (f[i].x,f[i].y,f[i].z)])
-    z=np.array(found)
-    print('STAIR_HITS',len(z),flush=True)
-    assert len(z)>24
-    for j in range(0,len(z),10):
-        print('STAIR_SAMPLE',[round(v,3) for v in z[j,:3]],flush=True)
-    best=(-100.,None)
-    # Recover short dropouts, never bridge an edit or a sustained loss of body tracking.
-    for k in range(len(z)):
-        a=z[(z[:,0]>=z[k,0])&(z[:,0]<=z[k,0]+2.9)]
-        if len(a)<26 or np.max(np.diff(a[:,0]))>.235 or np.ptp(a[:,0])<1.65:continue
-        if np.max(np.abs(np.diff(a[:,1])))>.090: continue
-        signal=np.median(a[:5,1])-np.median(a[-5:,1])
-        if signal<.032:continue
-        score=signal*np.mean(a[:,2])*min(1.,len(a)/56.)
-        if score>best[0]:best=score,a
-    if best[1] is None:
-        print("STAIR_SKIP No continuous ascent meets minimum quality",flush=True)
-        return {'source':'stairs.mp4','pose':[]}
-    a=best[1]
-    print('STAIR_SEGMENT',a[0,0],a[-1,0],len(a),np.mean(a[:,2]),np.median(a[:5,1])-np.median(a[-5:,1]),np.max(np.diff(a[:,0])),flush=True)
-    return {'source':'stairs.mp4','pose':np.delete(a,[1,2],axis=1).round(6).tolist()}
-def acoustic_timing():
-    # VAD and sibilance test to assess the timestamp origin of the face fixture.
-    import imageio_ffmpeg
-    src=fetch('speech.webm','https://upload.wikimedia.org/wikipedia/commons/f/f5/WIKITONGUES-_Regina_speaking_Spanish.webm')
-    for start,end in [(7.05,9.17),(71.35,73.55)]:
-        data=subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(),'-v','error','-ss',str(start),'-i',src,'-t',str(end-start),'-ac','1','-ar','16000','-f','f32le','-'])
-        v=np.frombuffer(data,dtype='<f4')
-        for i in range(0,len(v)-480,320):
-            power=np.abs(np.fft.rfft(v[i:i+480]*np.hanning(480)))**2
-            energy=[int(round(10*np.log10(np.sum(power[a:b])+1.e-9))) for a,b in [(3,15),(15,30),(30,54),(54,93),(93,220)]]
-            print('SPECTRUM',round(start+i/16000+.015,3),*energy,flush=True)
+        for j in range(12):
+            best=None
+            for offset in [0,-2,2]:
+                x0=int(scale*(52.3+j*58.36+offset))
+                x1=int(x0+scale*58.5)
+                # Side elevation strip, first 12 plates in the grid.
+                y0=int(scale*(35+max(0,11-j)*1.3))
+                im=a[y0:round(scale*187),x0:x1].copy()
+                im=cv2.resize(im,(268,round(268*im.shape[0]/im.shape[1])),interpolation=cv2.INTER_CUBIC)
+                for k in range(3):
+                    b=im if k==0 else cv2.normalize(im,None,3,250,cv2.NORM_MINMAX) if k==1 else cv2.createCLAHE(2,(6,6)).apply(im)
+                    b=cv2.copyMakeBorder(b,28,28,110,110,cv2.BORDER_CONSTANT,value=float(np.median(b)))
+                    r=d.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(b,cv2.COLOR_GRAY2RGB)))
+                    if not r.pose_world_landmarks:continue
+                    f=r.pose_world_landmarks[0]
+                    uv=r.pose_landmarks[0]
+                    high=min(q.y for q in uv)
+                    low=max(q.y for q in uv)
+                    score=float(np.mean([f[i].visibility for i in ids[2:8]]))
+                    if score<.43 or low-high<.22 or high<-.02 or low>1.03:continue
+                    xy=[[round(x0/scale+(uv[i].x*b.shape[1]-110)*58.5/268-j*58.36,2), round(y0/scale+(uv[i].y*b.shape[0]-28)*58.5/268,2)] for i in ids]
+                    if best is None or score>best[0]:best=(score,xy,[j*.1]+[z for i in ids for z in (f[i].x,f[i].y,f[i].z)])
+            if best is None:continue
+            print('PROFILE_2D',j+1,round(best[0],3),json.dumps(best[1],separators=(',',':')),flush=True)
+            found.append(best[2])
+    print('PLATE_HITS',len(found),flush=True)
+    return {'source':'plate-95 phase units, not seconds','pose':np.array(found).round(6).tolist() if len(found)>5 else []}
 if __name__=='__main__':
-    acoustic_timing()
-    (root/'steps.json').write_text(json.dumps(pose()))
+    (root/'steps.json').write_text(json.dumps(scan()))

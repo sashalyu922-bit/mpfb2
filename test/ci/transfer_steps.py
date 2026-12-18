@@ -1,4 +1,4 @@
-"""Isolate retargeting across short pose detection gaps in a two-step fixture."""
+"""Isolate retargeting across short pose detection gaps in a numbered side-elevation fixture."""
 import bpy, sys, os, json
 from pathlib import Path
 from mathutils import Vector
@@ -17,7 +17,7 @@ def log(kind,row):
 # Pack a measured bilateral leg chain in a Blender armature. Use the median
 # segment lengths over the clip to suppress depth noise without changing direction.
 measured=np.array(data['pose'])
-new=np.arange(measured[0,0],measured[-1,0],1/20.)
+new=np.arange(measured[0,0],measured[-1,0]+.001,1/20.)
 xyz=np.column_stack([new]+[np.interp(new,measured[:,0],s) for s in measured[:,1:].T])
 points=xyz[:,1:].reshape(-1,12,3)
 points=.25*np.concatenate([points[:1],points[:-1]])+.50*points+.25*np.concatenate([points[1:],points[-1:]])

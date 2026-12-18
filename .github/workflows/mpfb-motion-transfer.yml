@@ -1,4 +1,4 @@
-name: MPFB limb motion under partial occlusion
+name: MPFB limb motion on sparse step sequences
 on:
   push:
     branches:
@@ -40,7 +40,7 @@ jobs:
           mkdir -p blender
           tar -xf "$archive" -C blender --strip-components=1
           "$RUNNER_TEMP/blender/blender" --version
-      - name: Test fixed length chains across gaps in the input motion
+      - name: Test fixed length chains for non-video pose sequences
         shell: bash
         run: |
           set -euo pipefail
@@ -54,7 +54,7 @@ jobs:
       - name: Save numeric test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: motion-occlusion-test
+          name: motion-plate-test
           path: ${{ runner.temp }}/test-output/steps.json
           if-no-files-found: error
           retention-days: 3
