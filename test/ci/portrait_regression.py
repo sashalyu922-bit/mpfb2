@@ -15,7 +15,7 @@ from portrait_materials import (check, at, rel, g, unit, mix, scale, material, s
     addnode, link, finish, grid, colordata, colorattr, ball, scene, person, cam, out, D, M)
 
 case=os.environ['MPFB_CASE']
-check(case in ['control','fit','surface','oblique','profile'],'Unknown case')
+check(case in ['control','fit','surface','oblique','profile','relit'],'Unknown case')
 refit=case!='control'
 detail=case not in ('control','fit')
 width=int(os.environ.get('MPFB_WIDTH','1920'))
@@ -89,6 +89,24 @@ if refit:fit_face()
 p.stats['key_count']=len(person.data.shape_keys.key_blocks)
 p.stats['geometry']=hashlib.sha256(b''.join(('%.7f %.7f %.7f;' % tuple(v)).encode() for v in p.raw)).hexdigest()
 p.stats['eyes']=[[round(a,5) for a in rel(v)] for v in p.eyes]
+if case=='relit':
+    # Optional sensitivity test under soft upper fill and local amber light.
+    # Geometry, materials, camera, exposure and view transform are untouched.
+    def reset_light(name,energy,sz,col,pos,focus=(0.,0.,-.38)):
+        lamp=bpy.data.objects[name]
+        lamp.data.energy=energy
+        lamp.data.size=sz*D
+        lamp.data.color=col
+        lamp.location=at(*pos)
+        p.aim(lamp,at(*focus))
+    reset_light('Low amber',1.53,1.34,(1.,.456,.127),(-1.78,-1.65,-2.06),(-.71,-.18,-.88))
+    reset_light('Clerestory',2.75,5.05,(.876,.929,1.),(2.84,-5.4,4.38))
+    reset_light('Diffused return',1.84,4.52,(1.,.884,.821),(.26,-5.36,.074))
+    reset_light('Veil rim',3.85,2.05,(.823,.898,1.),(3.86,1.29,2.12))
+    reset_light('West bounce',.52,4.32,(1.,.797,.582),(-3.37,-4.28,2.4))
+    reset_light('Eye glint',.224,.22,(1.,.915,.801),(-.39,-4.8,.99))
+    bpy.context.view_layer.update()
+    check(cam.matrix_world==p.locked,'Lighting changed camera transform')
 p.stats['lights']={o.name:[*list(o.location),o.data.energy,o.data.size,*list(o.data.color)] for o in scene.objects if o.type=='LIGHT'}
 p.stats['lighting']=hashlib.sha256(json.dumps(p.stats['lights'],sort_keys=True).encode()).hexdigest()
 print('FIT_RESULT',case,p.stats.get('change_mm'),p.stats['geometry'],p.stats['lighting'],flush=True)

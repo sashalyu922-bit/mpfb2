@@ -15,11 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        include:
-          - {variant: fit, width: 1920, samples: 72}
-          - {variant: surface, width: 1920, samples: 72}
-          - {variant: profile, width: 1440, samples: 42}
-          - {variant: oblique, width: 1440, samples: 42}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"variant":"control","width":1920,"samples":72},{"variant":"fit","width":1920,"samples":72},{"variant":"surface","width":1920,"samples":72},{"variant":"relit","width":1920,"samples":72},{"variant":"profile","width":1440,"samples":42},{"variant":"oblique","width":1440,"samples":42}]' || '[{"variant":"fit","width":1920,"samples":72},{"variant":"relit","width":1920,"samples":72}]') }}
     if: github.repository == 'sashalyu922-bit/mpfb2' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -35,8 +31,8 @@ jobs:
           version=4.5.3
           base=https://download.blender.org/release/Blender4.5
           archive="blender-$version-linux-x64.tar.xz"
-          curl --retry 3 -fsSL "$base/blender-$version.sha256" -o blender.sha256
-          curl --retry 3 -fsSL "$base/$archive" -o "$archive"
+          curl --retry 3 --retry-delay 5 --retry-all-errors -fsSL "$base/blender-$version.sha256" -o blender.sha256
+          curl --retry 3 --retry-delay 5 --retry-all-errors -fsSL "$base/$archive" -o "$archive"
           awk -v file="$archive" '$2 == file || $2 == "*"file {print $1"  "file}' blender.sha256 | sha256sum -c -
           mkdir -p blender
           tar -xf "$archive" -C blender --strip-components=1
