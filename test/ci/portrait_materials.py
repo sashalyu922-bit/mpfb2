@@ -463,7 +463,7 @@ def textured_eyes():
             highlight.visible_shadow=False
     stats['globe_radius_mm']=radii
 
-def grooming():
+def grooming(fit=False):
     umber=material('Dark umber',(.017,.007,.005),.65)
     deep=material('Root',(.010,.0045,.003),.54)
     sable=material('Sable',(.042,.016,.008),.59)
@@ -479,11 +479,17 @@ def grooming():
             a=.153+.733*t+rng.uniform(-.019,.019)
             z=.165+.089*sin(t*2.51)+.019*t + (.009 if sign>0 else -.004)
             w=.072*(1-.75*t**2)
+            if fit:
+                z-=.030*g(t,.46)+.025*g(t-.23,.56)+.013
+                w*=.94+.12*g(t-.45,.26)
             z+=rng.gauss(0,.37)*w
             x=sign*a
             root=depth(x,z)
             length=rng.uniform(.057,.141)*(.7+.4*sin(t*pi))
             rise=(.041-.058*t+rng.uniform(-.022,.022))
+            if fit:
+                rise-=.016*g(t,.35)
+                length*=.9
             line=[]
             for j in range(4):
                 u=j/3
@@ -511,13 +517,14 @@ def grooming():
                 t=.104+.847*(i+rng.random())/count
                 p=sample(t)
                 size=(.020+.059*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
+                if fit: size*=1.10+.17*t
                 sweep=sign*((t-.34)*.81+rng.uniform(-.17,.16))
                 arr.append([(at(p.x+sweep*size*u,p.y-.003-size*(.75*u+.19*sin(pi*u)),
                         p.z+(1 if high else -1)*size*(.12*u+.60*u*u)),r)
                         for u,r in [(0,.91),(.35,.95),(.75,.51),(1,.055)]])
-            strands('Upper lashes' if high else 'Lower lashes',deep if high else umber,arr,.00166 if high else .00087)
+            strands('Upper lashes' if high else 'Lower lashes',deep if high else umber,arr,(.00152 if fit else .00166) if high else .00087)
 
-def cloth():
+def cloth(fit=False):
     ivory=material('Unbleached linen',(.69,.54,.368),.77)
     surface_shader(ivory,(.313,.257,.202),1.88,True)
     band=material('Linen binding',(.70,.53,.362),.73)
@@ -530,6 +537,9 @@ def cloth():
         co=cos(a)
         x=.949*sin(a)*(1+.157*co)+.006*sin(a*5+.36)
         z=.87-(.87+chin-.071)*(.5-.5*co)
+        if fit:
+            x*=1.+.059*g(z-.36,.30)+.029*g(z+1.24,.21)-.041*g(z+.64,.238)-.026*g(z+1.56,.12)
+            z+=.012*g(z+1.52,.22)
         y=depth(x,z,-.205)
         return Vector((x,min(-.089,y)-.028,z))
     n=280
@@ -550,6 +560,13 @@ def cloth():
         p.y+=.036*sin(6*p.z+1.58*p.x+sign)*sin(pi*v)+.017*cos(19*theta+6*v)*sin(pi*v)
         p.y+=.019*sin(12*p.x+8*p.z+.8*sign)*sin(pi*v)+.009*sin(22*p.x-17*p.z)*sin(pi*v)
         p.x+=.041*sin(13*theta+3*v)*v+.013*cos(31*theta+v)*v
+        if fit:
+            # Make the coif edge lie against the cheeks and turn back at the temples.
+            if .16<a<.86:
+                front=depth(p.x,p.z,2.)
+                if front<1.1:
+                    p.y-=max(0.,p.y-front+.017)*unit((.4-v)/.18)
+            p.y+=.72*v*v*unit((.80-a)*6)
         return M+D*p
     veil=grid('Pleated wimple',n,66,panel,ivory,True,True)
     sm=veil.modifiers.new('Linen smoothing','SUBSURF')
