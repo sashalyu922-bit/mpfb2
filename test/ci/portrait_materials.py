@@ -93,6 +93,49 @@ if detail:
         shape=TargetService.load_target(person,file,weight=weight)
         applied[name]=round(shape.value,4)
     check(len(applied)>=16,'Missing extension targets: '+str(skipped))
+
+    # Add a reversible shape key from the neutral basis. Local adjustments
+    # use interocular units and are applied to the mesh before skinning.
+    curr=points()
+    relax=person.shape_key_add(name="Portrait rest pose",from_mix=False)
+    basis=person.data.shape_keys.key_blocks[0]
+    inv=person.matrix_world.to_3x3().inverted()
+    rings=[[455,454,450,456,409,5354,410,411,408,407,3737,402,403,3702,404,405,406,480,486,492,7241,7235,7166,7165,7164,10370,7163,7162,10405,7167,7168,7171,7170,11956,7169,7215,7210,7214],[466,463,460,457,451,5351,447,413,412,424,3736,422,423,3703,441,440,478,484,490,496,7245,7239,7233,7200,7201,10371,7183,7182,10404,7184,7172,7173,7207,11953,7211,7216,7219,7222],[467,464,461,458,452,5352,448,415,414,427,3735,425,426,3704,442,439,477,483,489,495,7244,7238,7232,7199,7202,10372,7186,7185,10403,7187,7174,7175,7208,11954,7212,7217,7220,7223],[509,508,507,506,505,5361,504,497,498,499,3734,500,501,3705,503,502,510,511,512,513,7260,7259,7258,7251,7252,10373,7250,7249,10402,7248,7247,7246,7253,11963,7254,7255,7256,7257],[468,465,462,459,453,5353,449,417,416,430,3733,428,429,3706,443,438,476,482,488,494,7243,7237,7231,7198,7203,10374,7189,7188,10401,7190,7176,7177,7209,11955,7213,7218,7221,7224],[474,473,472,471,470,5362,469,419,418,433,3732,431,432,3707,444,437,475,481,487,493,7242,7236,7230,7197,7204,10375,7192,7191,10400,7193,7178,7179,7225,11964,7226,7227,7228,7229]]
+    loopmap={i:(r,k) for r,ring in enumerate(rings) for k,i in enumerate(ring)}
+    for i,p in enumerate(curr[:13380]):
+        x,y,z=rel(p)
+        if z < -2.1 or z>1.6:continue
+        a=abs(x)
+        side=1 if x>0 else -1
+        front=unit((.46-y)/.58)
+        # Slender tapered jaw, broader cheek plane, defined chin.
+        dx=x*(.017*g(z+.33,.29)-.084*g(z+1.31,.45)-.026*g(z+1.68,.26))
+        dy=-.063*g(a-.63,.27)*g(z+.34,.26)+.036*g(a-.67,.23)*g(z+.88,.28)
+        dz=.032*g(z+1.73,.24)
+        # A lower, less pointed nasal tip and a stronger bridge.
+        nose=g(a,.28)*g(z+.47,.33)*unit((-y-.29)*5)
+        dx-=.093*x*nose
+        dy-=.034*g(z+.25,.31)*g(a,.135)
+        dz-=.041*nose
+        # Relax the eye opening. Preserve the joint helper volumes.
+        lid=g(a-.5,.202)*g(z-.073,.104)
+        dx-=.056*(a-.5)*g(a-.5,.3)*g(z,.19)
+        dz-=.030*lid
+        dz+=.006*g(a-.5,.19)*g(z+.080,.067)
+        dy-=.007*lid
+        # A very small asymmetry across the brow and cheek.
+        dz+=side*.006*g(z-.27,.12)*g(a-.52,.32)
+        dz+=.031*g(a-.36,.133)*g(z+1.08,.157)
+        if i in loopmap:
+            r,k=loopmap[i]
+            lower=12<k<26
+            delta=(.001,.005,.009,.013,.013,.008)[r]
+            dz+=delta*(1 if lower else -.34)*unit((.424-a)*10)
+            dx-=.024*x
+            dy-=.011*g(x,.31)
+        relax.data[i].co=basis.data[i].co+inv @ (Vector((dx,dy,dz))*D*front)
+    relax.value=1.0
+
 raw=points()
 check(len(raw)==len(base), 'Target broke mesh topology')
 face_delta=max((a-b).length for a,b in zip(raw[:13380],base[:13380]) if a.z>M.z-2*D)
@@ -182,13 +225,14 @@ def strands(name,m,arr,rad,res=1):
 scene=bpy.context.scene
 scene.render.engine='CYCLES'
 scene.cycles.device='CPU'
+scene.view_settings.exposure=-1.72
 scene.cycles.samples=36
 scene.cycles.use_denoising=True
 scene.cycles.seed=114
 scene.cycles.max_bounces=5
 scene.cycles.diffuse_bounces=2
 scene.cycles.use_adaptive_sampling=True
-scene.cycles.adaptive_threshold=.024
+scene.cycles.adaptive_threshold=.022
 scene.render.resolution_x=1920
 scene.render.resolution_y=1080
 scene.render.resolution_percentage=100
@@ -221,27 +265,29 @@ def area(name,pos,r,power,rgb,focus=(0,0,-.35)):
     l.data.size=D*r
     l.data.energy=power
     l.data.color=rgb
+    l.data.specular_factor=.82 if name=="Eye glint" else .22
     aim(l,at(*focus))
-area('Clerestory',(3.2,-5,4.8),4.9,4.5,(.85,.90,1))
-area('West bounce',(-3.4,-4.0,1.8),3.7,2.05,(1,.66,.43))
-area('Low amber',(-2.55,-2.7,-2.43),1.55,1.85,(1,.365,.095),(-.6,0,-.85))
-area('Veil rim',(4.5,1.6,2.25),2.3,6.1,(.73,.79,1))
-area('Eye glint',(-1.15,-5,1.6),.47,.44,(1,.88,.75))
+area('Clerestory',(3.2,-5,4.8),4.6,2.14,(.85,.89,1))
+area('West bounce',(-3.4,-4.0,1.8),3.1,.88,(1,.57,.34))
+area('Low amber',(-2.39,-2.17,-2.5),1.33,1.36,(1,.326,.076),(-.6,0,-.85))
+area('Veil rim',(4.5,1.6,2.25),2.25,3.85,(.73,.79,1))
+area('Eye glint',(-1.15,-5,1.6),.34,.22,(1,.88,.75))
 # Soft-focus wall painted analytically at infinity in scene coordinates.
 wall=bpy.data.materials.new('Apse')
 wall.use_nodes=True
 nt=wall.node_tree
 nt.nodes.clear()
 em=addnode(wall,'Emission')
+em.inputs['Strength'].default_value=2.03
 link(wall,colorattr(wall),em.inputs[0])
 link(wall,em.outputs[0],addnode(wall,'OutputMaterial').inputs[0])
 wallcol=[]
 def wallpoint(u,v):
     x,z=8*u-4,5*v-3
     c=mix((.034,.018,.012),(.087,.078,.102),unit((x-1)*.5))
-    for a,b,r in [(-2.67,.73,.098),(-2.53,1.064,.082),(-2.81,.28,.069)]:
+    for a,b,r in [(-2.67,.73,.098),(-2.53,1.064,.082),(-4.8,.28,.069)]:
         d=math.hypot(x-a,z-b)
-        c=tuple(p+t*(.65*unit((1.14*r-d)/(.39*r))+.26*g(d,2.4*r)) for p,t in zip(c,(.55,.217,.071)))
+        c=tuple(p+t*(.65*unit((1.14*r-d)/(.62*r))+.26*g(d,2.4*r)) for p,t in zip(c,(.55,.217,.071)))
     wallcol.append(c)
     return at(x,6,z)
 flat=grid('Apse',320,210,wallpoint,wall)
@@ -313,8 +359,8 @@ def surface_shader(m,src,amount=1.0,cloth=False):
             w.wave_type='BANDS'
             w.bands_direction=axis
             link(m,tc,w.inputs['Vector'])
-            w.inputs['Scale'].default_value=474 if axis=='X' else 414
-            w.inputs['Distortion'].default_value=3.4
+            w.inputs['Scale'].default_value=277 if axis=='X' else 247
+            w.inputs['Distortion'].default_value=6.4
             w.inputs['Detail Scale'].default_value=52
             waves.append(w.outputs[0])
         height=blend(blend(*waves,'MULTIPLY',.85),grain,'MIX',.38)
@@ -331,10 +377,10 @@ def surface_shader(m,src,amount=1.0,cloth=False):
         r.color_ramp.elements[0].color=(.53,.31,.19,1)
         link(m,vor.outputs['Distance'],r.inputs[0])
         c=blend(c,r.outputs[0],'MULTIPLY',.54)
-    link(m,blend(c,height,'OVERLAY',.145*amount),bs.inputs['Base Color'])
+    link(m,blend(c,height,'OVERLAY',.238*amount),bs.inputs['Base Color'])
     bump=addnode(m,'Bump')
-    bump.inputs['Strength'].default_value=.30 if cloth else .17
-    bump.inputs['Distance'].default_value=.00015 if cloth else .000060
+    bump.inputs['Strength'].default_value=.44 if cloth else .22
+    bump.inputs['Distance'].default_value=.00023 if cloth else .000082
     link(m,height,bump.inputs['Height'])
     link(m,bump.outputs['Normal'],bs.inputs['Normal'])
 
@@ -346,18 +392,18 @@ def skin():
     bs.inputs['Subsurface Radius'].default_value=(1.,.41,.21)
     bs.inputs['Specular IOR Level'].default_value=.32
     liprings=[[455,454,450,456,409,5354,410,411,408,407,3737,402,403,3702,404,405,406,480,486,492,7241,7235,7166,7165,7164,10370,7163,7162,10405,7167,7168,7171,7170,11956,7169,7215,7210,7214],[466,463,460,457,451,5351,447,413,412,424,3736,422,423,3703,441,440,478,484,490,496,7245,7239,7233,7200,7201,10371,7183,7182,10404,7184,7172,7173,7207,11953,7211,7216,7219,7222],[467,464,461,458,452,5352,448,415,414,427,3735,425,426,3704,442,439,477,483,489,495,7244,7238,7232,7199,7202,10372,7186,7185,10403,7187,7174,7175,7208,11954,7212,7217,7220,7223],[509,508,507,506,505,5361,504,497,498,499,3734,500,501,3705,503,502,510,511,512,513,7260,7259,7258,7251,7252,10373,7250,7249,10402,7248,7247,7246,7253,11963,7254,7255,7256,7257],[468,465,462,459,453,5353,449,417,416,430,3733,428,429,3706,443,438,476,482,488,494,7243,7237,7231,7198,7203,10374,7189,7188,10401,7190,7176,7177,7209,11955,7213,7218,7221,7224],[474,473,472,471,470,5362,469,419,418,433,3732,431,432,3707,444,437,475,481,487,493,7242,7236,7230,7197,7204,10375,7192,7191,10400,7193,7178,7179,7225,11964,7226,7227,7228,7229]]
-    lipstick={i:w for ring,w in zip(liprings,(.17,.81,.97,1,.93,.82)) for i in ring}
+    lipstick={i:w for ring,w in zip(liprings,(.30,.87,.97,1,.93,.82)) for i in ring}
     colors=[]
     for i,p in enumerate(raw):
         x,y,z=rel(p)
         a=abs(x)
-        c=(.424,.194,.119)
-        c=mix(c,(.478,.146,.091),.53*g(a-.655,.34)*g(z+.42,.294))
-        c=mix(c,(.35,.114,.069),.50*g(a,.21)*g(z+.66,.139))
-        c=mix(c,(.24,.083,.066),.65*g(a-.5,.303)*g(z-.031,.186))
-        c=mix(c,(.265,.122,.106),.56*g(a-.45,.31)*g(z+.156,.094))
-        c=mix(c,(.11,.043,.024),.62*g(a-.513,.36)*g(z-(.165+.094*g(a-.71,.348)),.052))
-        c=mix(c,(.374,.078,.063),lipstick.get(i,0))
+        c=(.366,.151,.086)
+        c=mix(c,(.418,.131,.078),.50*g(a-.655,.34)*g(z+.42,.294))
+        c=mix(c,(.323,.099,.052),.47*g(a,.21)*g(z+.66,.139))
+        c=mix(c,(.173,.064,.049),.77*g(a-.5,.303)*g(z-.031,.186))
+        c=mix(c,(.217,.083,.062),.58*g(a-.45,.31)*g(z+.156,.094))
+        c=mix(c,(.066,.022,.017),.83*g(a-.513,.36)*g(z-(.165+.094*g(a-.71,.348)),.052))
+        c=mix(c,(.264,.059,.051),lipstick.get(i,0))
         if i in liprings[-1]:c=scale(c,.66)
         colors.append(c)
     colordata(person,colors)
@@ -365,12 +411,12 @@ def skin():
     finish(person,m)
     # Dark recess behind the lips. Recess follows the head, not the projection.
     center=mark(474)
-    ball('Mouth cavity',at(0,center.y+.115,center.z),(.36,.049,.086),material('Cavity',(.017,.003,.003),.81))
+    ball('Mouth cavity',at(0,center.y+.214,center.z),(.269,.016,.089),material('Cavity',(.033,.007,.004),.81))
 
 def textured_eyes():
-    iris=material('Iris and limbus',(.18,.087,.03),.33)
+    iris=material('Iris and limbus',(.18,.087,.03),.45)
     bs=shader(iris)
-    bs.inputs['Coat Weight'].default_value=.9
+    bs.inputs['Coat Weight'].default_value=.45
     bs.inputs['Coat Roughness'].default_value=.075
     bs.inputs['Coat IOR'].default_value=1.376
     link(iris,colorattr(iris),bs.inputs['Base Color'])
@@ -379,32 +425,32 @@ def textured_eyes():
         s=1 if e.x>M.x else -1
         lid=[6785,6825,6828,6838] if s==1 else [1,44,47,54]
         r=.98*min((raw[k]-e).length for k in lid)/D
-        r=max(.231,min(.263,r))
+        r=max(.228,min(.255,r))
         radii.append(round(r*D*1000,3))
-        C=e+Vector((-s*.004,-.003,-.004))*D
+        C=e+Vector((-s*.005,-.003,-.002))*D
         cols=[]
         def globe(u,v):
             a=2*pi*u
             q=.0001+(pi-.0002)*(v*.44+.56*v*v)
             rx=sin(q)*r
             t=rx/.093
-            c=mix((.62,.54,.48),(.492,.265,.208),unit((t-1.12)*.84))
+            c=mix((.28,.217,.199),(.222,.115,.099),unit((t-1.12)*.84))
             if q<pi*.5 and t<1.04:
                 spokes=.55+.14*sin(162*a+2.4*sin(9*t+19*a))+.15*cos(87*a+4*sin(3*t+21*a))+.09*sin(246*a+18*t)+rng.uniform(-.11,.11)
-                c=mix((.025,.010,.005),(.257,.124,.039),spokes)
-                c=mix(c,(.35,.132,.026),.45*g(t-.555,.113))
+                c=mix((.025,.010,.005),(.108,.052,.017),spokes)
+                c=mix(c,(.186,.081,.018),.34*g(t-.555,.113))
                 c=mix(c,(.022,.007,.004),unit((t-.77)*5.1))
                 c=mix(c,(.003,.0015,.0013),unit((.47-t)*27.))
-            cols.append(c)
+            cols.append(scale(c,1-.53*unit((rx*sin(a)+.020)/.104)))
             return C+Vector((rx*cos(a),-r*cos(q)-.008*g(t,.83),rx*sin(a)))*D
         globe_ob=grid('Corneal cap',272,196,globe,iris,True,True)
         colordata(globe_ob,cols)
     stats['globe_radius_mm']=radii
 
 def grooming():
-    umber=material('Dark umber',(.029,.012,.008),.65)
+    umber=material('Dark umber',(.017,.007,.005),.65)
     deep=material('Root',(.010,.0045,.003),.54)
-    sable=material('Sable',(.084,.033,.016),.59)
+    sable=material('Sable',(.042,.016,.008),.59)
     wet=material('Waterline',(.259,.072,.057),.24)
     upper=[[69,66,63,102,60,57,54,1,0,6,9,12,15,18,21],
            [6853,6850,6847,6886,6844,6841,6838,6785,6784,6790,6793,6796,6799,6802,6805]]
@@ -412,16 +458,16 @@ def grooming():
            [6853,6856,6837,11695,6834,6831,6828,6825,6820,6817,6814,11693,6811,6808,6805]]
     for sign,U,L in zip((-1,1),upper,lower):
         brows=[[],[],[]]
-        for i in range(635):
+        for i in range(745):
             t=rng.random()
-            a=.156+.738*t
-            z=.159+.104*sin(t*2.42)+.019*t + (.009 if sign>0 else -.004)
+            a=.162+.715*t
+            z=.153+.117*sin(t*2.48)+.019*t + (.009 if sign>0 else -.004)
             w=.08*(1-.75*t**2)
-            z+=rng.gauss(0,.30)*w
+            z+=rng.gauss(0,.375)*w
             x=sign*a
             root=depth(x,z)
             length=rng.uniform(.057,.141)*(.7+.4*sin(t*pi))
-            rise=(.058-.079*t+rng.uniform(-.022,.022))
+            rise=(.047-.069*t+rng.uniform(-.022,.022))
             line=[]
             for j in range(4):
                 u=j/3
@@ -430,7 +476,7 @@ def grooming():
                 y=depth(X,Z,root)-.0028-.0055*sin(pi*u)
                 line.append((at(X,y,Z),[.8,1,.66,.045][j]*rng.uniform(.71,1.16)))
             brows[rng.choices([0,1,2],[.58,.26,.16])[0]].append(line)
-        for mat,arr in zip([umber,deep,sable],brows):strands('Brow fibres',mat,arr,.00178)
+        for mat,arr in zip([umber,deep,sable],brows):strands('Brow fibres',mat,arr,.0016)
         for high,loop in [(True,U),(False,L)]:
             centers=[mark(i) for i in loop]
             lengths=[0.]
@@ -448,18 +494,18 @@ def grooming():
             for i in range(count):
                 t=.104+.847*(i+rng.random())/count
                 p=sample(t)
-                size=(.035+.073*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
+                size=(.023+.065*sin(pi*t*.875))*rng.uniform(.60,1.10)*(1 if high else .44)
                 sweep=sign*((t-.34)*.81+rng.uniform(-.17,.16))
                 arr.append([(at(p.x+sweep*size*u,p.y-.003-size*(.75*u+.19*sin(pi*u)),
                         p.z+(1 if high else -1)*size*(.12*u+.60*u*u)),r)
                         for u,r in [(0,.91),(.35,.95),(.75,.51),(1,.055)]])
-            strands('Upper lashes' if high else 'Lower lashes',deep if high else umber,arr,.00166 if high else .0011)
+            strands('Upper lashes' if high else 'Lower lashes',deep if high else umber,arr,.00166 if high else .00087)
 
 def cloth():
     ivory=material('Unbleached linen',(.69,.54,.368),.77)
-    surface_shader(ivory,(.685,.552,.412),.86,True)
+    surface_shader(ivory,(.387,.323,.240),1.67,True)
     band=material('Linen binding',(.70,.53,.362),.73)
-    surface_shader(band,(.74,.589,.429),.95,True)
+    surface_shader(band,(.431,.366,.274),1.95,True)
     selvedge=material('Selvedge',(.493,.336,.212),.82)
     chin=-min(mark(i).z for i in (991,5171,5211))
     chin=min(1.93,max(1.55,chin))
@@ -469,7 +515,7 @@ def cloth():
         x=.966*sin(a)*(1+.112*co)
         z=.87-(.87+chin-.071)*(.5-.5*co)
         y=depth(x,z,-.205)
-        return Vector((x,min(-.103,y)-.051,z))
+        return Vector((x,min(-.142,y)-.048,z))
     n=280
     profile=[opening(i*2*pi/n) for i in range(n)]
     for rep in range(4):
@@ -483,8 +529,10 @@ def cloth():
                        .306-.76*a**3,curveval([(0,2.22),(.16,1.90),(.3,.87),(.38,.361),(.46,-.04),(.54,-.52),(.72,-2.48),(.84,-3),(1,-3.2)],a)))
         p=p.lerp(outside,v)
         folds=.067*sin(18*theta+1.4*v)+.038*sin(39*theta+2.5*v)+.021*cos(61*theta-3*v)
-        p.y+=folds*(.32+.68*v)-.155*sin(pi*v)-.054*g(v-.048,.038)-.025*g(v-.111,.029)
-        p.y-=.5*unit((a-.72)*4)*sin(pi*v)
+        p.y+=folds*(.24+.76*v)-.155*sin(pi*v)-.054*g(v-.048,.038)-.025*g(v-.111,.029)
+        p.y-=.59*unit((a-.72)*4)*sin(pi*v)
+        p.y+=.068*sin(9*p.z+1.55*p.x+sign)*sin(pi*v)+.031*cos(30*theta+4*v)*sin(pi*v)
+        p.x+=.032*sin(13*theta+3*v)*v
         return M+D*p
     veil=grid('Pleated wimple',n,66,panel,ivory,True,True)
     sm=veil.modifiers.new('Linen smoothing','SUBSURF')
@@ -496,10 +544,10 @@ def cloth():
         arr=[(panel(i/n,v)+D*Vector((0,-.011,0)),1) for i in range(n+1)]
         strands('Seam',selvedge if v<.02 else band,[arr],.0033)
     def coif(u,v):
-        a=(u-.5)*pi
+        a=(u-.5)*pi*1.26
         x=1.53*sin(a)
         z=.594-.465*(abs(x)/1.48)**2.15+.013*sin(4*a)+v*(.688+.17*abs(sin(a)))
-        y=.172-.876*cos(a)-.036*sin(v*pi)-.012*sin(15*a+v)*sin(v*pi)
+        y=.186-.878*cos(a)-.059*sin(v*pi)-.032*sin(15*a+v)*sin(v*pi)+.19*unit((abs(a)-.9)*2.2)
         return at(x,y,z)
     co=grid('Brow band',160,34,coif,band)
     solid=co.modifiers.new('Fabric thickness','SOLIDIFY')
@@ -511,11 +559,11 @@ def cloth():
     stats['chin_d']=round(chin,4)
 
 def diadem():
-    gold=material('Gilt bronze',(.611,.32,.093),.29,.9)
-    light=material('Bright gold',(.856,.488,.144),.218,.92)
+    gold=material('Gilt bronze',(.468,.235,.073),.374,.9)
+    light=material('Bright gold',(.70,.387,.136),.266,.92)
     dark=material('Recessed patina',(.23,.087,.024),.42,.74)
-    pearl=material('Pearl',(.84,.788,.645),.203,.23)
-    garnet=material('Garnet',(.231,.009,.016),.174,.34)
+    pearl=material('Pearl',(.655,.591,.474),.258,.23)
+    garnet=material('Garnet',(.134,.008,.014),.212,.34)
     shader(garnet).inputs['Coat Weight'].default_value=.65
     def ring(a,d,z):
         return at((1.514+d)*sin(a),.219-(1.064+d)*cos(a),1.088+z-.287*(1-cos(a)))
