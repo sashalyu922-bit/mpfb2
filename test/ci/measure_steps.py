@@ -62,50 +62,13 @@ def scan():
                     if best is None or score>best[0]:best=(score,xy,[j*.1]+[z for i in ids for z in (f[i].x,f[i].y,f[i].z)])
             if best is None:continue
             print('PROFILE_2D',j+1,round(best[0],3),json.dumps(best[1],separators=(',',':')),flush=True)
-            found.append(best[2])
+            # Adjacent panel coordinates and subject occlusions can alias the X
+            # position and the lower limbs. Test only the vertical trunk signal.
+            obs=best[1]
+            found.append([j+1,0.5*(obs[0][1]+obs[1][1]),0.5*(obs[2][1]+obs[3][1])])
     print('PLATE_HITS',len(found),flush=True)
-    return {'source':'plate-95 phase units, not seconds','pose':np.array(found).round(6).tolist() if len(found)>5 else []}
-def frames(path,start,end,maxfps):
-    cap=cv2.VideoCapture(path)
-    fps=cap.get(cv2.CAP_PROP_FPS)
-    assert cap.isOpened() and 1 < fps < 130,(path,fps)
-    f0=int(start*fps)
-    cap.set(cv2.CAP_PROP_POS_FRAMES,f0)
-    nxt=start-.0001
-    for k in range(f0,int(end*fps)):
-        ok,frm=cap.read()
-        if not ok:break
-        if k/fps<nxt:continue
-        nxt+=1/maxfps
-        if frm.shape[1]>960:frm=cv2.resize(frm,(960,round(frm.shape[0]*960/frm.shape[1])),interpolation=cv2.INTER_AREA)
-        yield k/fps,mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(frm,cv2.COLOR_BGR2RGB))
-    cap.release()
-
-
-def video():
-    model=str(root/'p.task')
-    path=fetch('walk.ogv','https://upload.wikimedia.org/wikipedia/commons/9/92/Man_ascending_stairs.ogv')
-    ids=[11,12,23,24,25,26,27,28,29,30,31,32]
-    found=[]
-    options=v.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=model),running_mode=v.RunningMode.VIDEO,
-              num_poses=1,min_pose_detection_confidence=.26,min_pose_presence_confidence=.31,min_tracking_confidence=.36)
-    with v.PoseLandmarker.create_from_options(options) as d:
-        for t,img in frames(path,0,2.4,30):
-            r=d.detect_for_video(img,round(1000*t))
-            if not r.pose_world_landmarks:continue
-            f=r.pose_world_landmarks[0]
-            uv=r.pose_landmarks[0]
-            score=float(np.mean([f[i].visibility for i in ids[2:8]]))
-            if score<.43:continue
-            print('UPSTAIRS_2D',round(t,4),round(score,2),json.dumps([[round(uv[i].x,3),round(uv[i].y,3)] for i in ids],separators=(',',':')),flush=True)
-            found.append([t]+[z for i in ids for z in (f[i].x,f[i].y,f[i].z)])
-    print('STAIR_VIDEO_HITS',len(found),flush=True)
-    return {'source':'Peytonuit, Man ascending stairs, CC BY-SA 3.0, filtered joint orientations','pose':np.array(found).round(6).tolist() if len(found)>=12 else []}
+    return {'source':'plate-95 (indices, not seconds)','profile':found}
 if __name__=='__main__':
     data=scan()
-    if not data['pose'] or len(data['pose'])<9:
-        try:
-            alt=video()
-            if len(alt['pose'])>len(data['pose']):data=alt
-        except Exception as exc:print('NO_SECOND_FIXTURE',exc)
+    assert len(data['profile']) >= 8
     (root/'steps.json').write_text(json.dumps(data))

@@ -8,4 +8,3 @@ This test only measures transient motion. It does not distribute reference image
 * Fallback treadmill walk. Macleod C, Meng L, Conway B, Porr B. [EMG and foot contact recording during human treadmill walking](https://doi.org/10.1371/journal.pone.0109959.s005), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 * Eadweard Muybridge (1887), [Plate 95. Ascending stairs with a basin in hands](https://www.nga.gov/artworks/166597-plate-number-95-ascending-stairs-basin-hands), National Gallery of Art, public domain. The pose trajectory is indexed by plate number. Interpolated samples are not additional observations.
-* Peytonuit (2013), [Man ascending stairs](https://commons.wikimedia.org/wiki/File:Man_ascending_stairs.ogv), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). If used as an alternate regression fixture, measured and filtered marker series for this fixture remain under CC BY-SA 3.0. No image, sound or endorsements in test results.

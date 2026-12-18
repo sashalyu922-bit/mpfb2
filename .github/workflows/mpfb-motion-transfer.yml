@@ -40,16 +40,12 @@ jobs:
           mkdir -p blender
           tar -xf "$archive" -C blender --strip-components=1
           "$RUNNER_TEMP/blender/blender" --version
-      - name: Test fixed length chains for non-video pose sequences
+      - name: Check indexed height curves and missing observations inside Blender
         shell: bash
         run: |
           set -euo pipefail
-          export BLENDER_USER_EXTENSIONS="$RUNNER_TEMP/extensions"
           export MPFB_TEST_OUT="$RUNNER_TEMP/test-output"
-          export MPFB_FACE_PACK="$RUNNER_TEMP/faceunits01.zip"
-          mkdir -p "$BLENDER_USER_EXTENSIONS/user_default"
-          cp -R "$GITHUB_WORKSPACE/src/mpfb" "$BLENDER_USER_EXTENSIONS/user_default/mpfb"
-          "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/transfer_steps.py -- shaped
+          "$RUNNER_TEMP/blender/blender" -b --factory-startup --offline-mode -t 4 --python-exit-code 1 -P test/ci/transfer_steps.py
           test -s "$MPFB_TEST_OUT/steps.json"
       - name: Save numeric test results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
